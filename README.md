@@ -16,6 +16,10 @@ Open the Windows x64 file ending in `-setup.exe`. It installs for the current us
 
 Windows Settings can uninstall the app. The default uninstall preserves the local library and converted books.
 
+## macOS
+
+Each release also includes a disk image for Apple Silicon Macs, the file ending in `.dmg`. It is unsigned, so macOS may refuse to open it until you allow it in System Settings. The macOS build has had less testing than the Windows build.
+
 ## Quick start
 
 1. In **Settings**, choose your reader model.
