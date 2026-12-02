@@ -1,0 +1,75 @@
+# Using OkuuManga
+
+OkuuManga has four tabs. **Library** holds the books on this computer, **Discover** downloads chapters, **My Reader** manages a connected e-reader and **Settings** selects the reader model and conversion options.
+
+## Library
+
+### Import books
+
+In **Books on this computer**, use the archive button for one book or **Import multiple files…** or **Import folder…** for a batch. The batch review identifies new files, exact copies and files that need repair. After repairing a file, choose **Review again**. Search by title, series, filename or author. **Series grid** shows the series covers and their volumes. **List** shows the source files. Choose **Edit** to focus the selected source in **Book details**. Select volume checkboxes to convert a batch. **Retry failed volumes** keeps the successful exports.
+
+### Titles and credits
+
+Choose **Edit** on a Library chapter to review its export title and creators. A single numbered chapter is labeled **Chapter 1**, for example. A chapter batch lists the numbers it actually contains. **Chapter authors (one per line)** shows credits from the source or from a series match you confirmed. If a creator is credited only on the cover, enter their name and choose **Save volume settings**. Clearing the field and saving restores the source or confirmed credits. Convert again to include the change in the KEPUB that My Reader uses for author collections.
+
+Library keeps the acquisition history when Discover receives identical archive bytes through two sources. The packed volume includes those pages once. **Open book** opens the saved KEPUB for the selected reader and conversion settings. Reopening Library restores its page count. Library treats a source as unchanged while its size and modified time match the last full read, and reads every byte again when you convert. Choosing a different model or changing a credit updates which export is ready.
+
+### Preview a conversion
+
+Select a book, then choose **Preview conversion** directly below the list or grid. The preview names the source file and compares a source page with the selected reader’s output. On wide windows, **Book details** sits alongside the list and preview. Use the arrows to inspect both sides of a spread and every slice of a long strip. Crop, page contrast, spreads and strip slicing use the same settings for preview, export and Kobo sync.
+
+## Discover
+
+### MangaDex series
+
+In **Discover**, search a MangaDex title or paste its series link. Open the series, choose a language and select a release for each chapter. **Download missing** skips editions already in the queue, Library or the recorded reader inventory. An independently imported chapter with an unconfirmed edition appears as a possible match. **Save series** keeps the language and **Check for new chapters** refreshes the saved feed. The release label identifies the translation group or uploader. The book keeps the credited series creators.
+
+For an older MangaDex download, or a release that originally listed no creators, choose **Look up chapter credits** in Discover. The app checks the original release, fills in the Library credit and opens the existing chapter. Choose **Convert** to write the corrected title and creators into a KEPUB. A saved author edit still takes precedence.
+
+### Single chapters, OPDS and direct links
+
+Under **Add a chapter**, **MangaDex** accepts a chapter link or ID. **Suwayomi / OPDS** browses an OPDS 1 Atom catalog and follows its CBZ or ZIP acquisition links. **CBZ archive** accepts a direct book download URL. All three use the same resumable queue. **Open in Library** takes you to the downloaded chapter for editing, preview and conversion.
+
+If a direct CBZ link expires, choose **Replace expired link** on its Discover download. Paste the publisher’s fresh link. The same job verifies the replacement from byte zero and keeps any provider retry time.
+
+### Komga and Kavita catalogs
+
+In **Discover → Saved catalogs → Add catalog**, enter a name and choose **Komga** or **Kavita**. For Komga, enter the server address or its OPDS 1.2 URL and the server's API key. For Kavita, paste your personal OPDS URL, or enter the server address and your Auth Key separately. Open a saved name after restarting, browse to a chapter and choose **Download → Open in Library**. Use **Edit** to rename the connection, replace its key or remove it. Downloaded books remain in Library. Keys are stored in the operating system's credential store. Saved catalogs follow links on their configured server.
+
+## My Reader
+
+### Name a reader and send books
+
+Choose **Rename reader** next to the connected reader to give it a name on this computer. My Reader remembers the name across reconnects, and Discover uses it when showing the last reader's inventory. To restore the model name, clear the field and save.
+
+In **My Reader → Send from Library**, check the covers and titles you want to send. The selected-title list updates as you choose. **Preview sync** shows the copies and removals for this reader. Changing a selection clears that preview. **Apply reviewed sync** carries out the listed changes. Hover over a transfer action, focus it with Tab, or open its **?** button for an explanation. Escape closes the hint.
+
+**Previously sent from this Library** shows the copies tracked for that reader. **In reader library** means the Kobo indexed the book. The percentage is how much you have read. Selecting an already-sent volume checks for an update. An unchanged copy produces an empty transfer preview. **Repair indexed metadata** backs up the Kobo database before correcting the titles, series and series numbers of previously sent books.
+
+### Browse and edit books
+
+Open **My Reader → Series** to see the series saved on your reader. Each card shows covers and a book count. Open a series to browse its books in series-number order. **No series** holds books without a saved series. On Kobo, **Collections** shows your saved collections and their members. **All books** opens the full catalog with search, a series filter and a reading-status filter when progress is available.
+
+My Reader starts in **Series** when it finds a saved series and in **All books** otherwise. It remembers your last browsing view and your **Grid** or **List** choice. Grid shows up to 72 items per page and List shows 20. Covers are cached on this computer. Choose **Refresh readers** after replacing a book file to see its new cover.
+
+Choose **Edit** on a book to open its title, series name and series number beside the selected card. **Preview changes** shows the old and proposed values in the same place. **Back to editing** keeps your draft. **Escape** or **Cancel edit** returns to the book. **Apply on Kobo** backs up the catalog and writes the approved metadata. On a mounted folder reader, **Save in OkuuManga** keeps the edit on this computer.
+
+### Series suggestions
+
+The **Suggestions** row above the shelves brings together series, author collections and author credits. Initial series suggestions use catalog titles, series, folder and chapter or volume numbers. For uncertain EPUB, KEPUB and CBZ books, open **Suggestions → Organization suggestions → Check opening pages**. The app reads embedded metadata and up to three opening pages locally. Windows can also read text from images using an installed OCR language. **Review group** shows the source of a page-assisted match and the proposed edits. Approving a group saves its edits and refreshes the shelves.
+
+### Author collections
+
+To create an author shelf manually, open **Collections → Manage collections**, choose **New collection**, enter the author's name and select the books by cover or title. **Preview membership** lists each addition and removal. **Save collection** makes it visible in **My Books → Collections** on the Kobo. The books keep their individual titles, series positions and reading progress. **Review undo** lets you reverse the last membership edit after reconnecting, even if you have read further or added other books in the meantime. Undoing the additions to a new collection leaves the named collection in place.
+
+Open **Suggestions → Author collection suggestions** to find two or more standalone books with the same saved author. A blank series field makes a book eligible even if it has a saved number. **Missing from collection** and **Already collected** show the matching titles and covers in List or Grid. Select **Review additions**, then **Approve additions** to create the author’s collection or add the missing books to an existing one. A completed collection drops out of the suggestions. **Collections → Manage collections → Review undo** can reverse the additions.
+
+### Author credits
+
+If **Review authors** appears, choose a book and select **Inspect author evidence**. For a catalog credit such as KCC, the app shows available creator metadata, printed bylines and folder clues. Conflicting credits require you to enter a name and preview it. **Save reviewed author** updates the chosen book's author in the Kobo catalog.
+
+On a numbered chapter, **Preview matching chapters** checks other converter credits in the same series and folder against their opening pages. Review the proposed books and expand **Review individually** to see exceptions. One-shots, conflicting creators, unconfirmed titles and volumes with uncertain credits stay available for individual review. **Save reviewed credits** saves the listed changes together with a catalog backup. The original book files retain their embedded metadata.
+
+### Eject
+
+On Windows, choose **Eject reader** when the removable reader is idle. Unplug when **Safe to unplug** appears. If Windows is still using the volume, close the open files and retry.

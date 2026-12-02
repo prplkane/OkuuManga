@@ -1,0 +1,12 @@
+{
+  "name": "okuu-manga-workspace",
+  "private": true,
+  "version": "0.1.0",
+  "scripts": {
+    "dev": "pnpm --filter @okuu/desktop dev",
+    "build": "pnpm --filter @okuu/desktop build",
+    "typecheck": "pnpm --filter @okuu/desktop typecheck",
+    "test": "pnpm --filter @okuu/desktop test",
+    "tauri": "pnpm --filter @okuu/desktop tauri"
+  }
+}

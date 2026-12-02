@@ -1,0 +1,169 @@
+@layer signature, palette, base;
+@import "./tokens.css" layer(signature);
+@import "./preset-manga.css" layer(palette);
+
+@font-face {
+  font-family: "IBM Plex Sans"; /* design-allow: bundled font name */
+  src: url("./fonts/IBMPlexSans-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Sans"; /* design-allow: bundled font name */
+  src: url("./fonts/IBMPlexSans-SemiBold.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: "IBM Plex Mono"; /* design-allow: bundled font name */
+  src: url("./fonts/IBMPlexMono-Regular.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+}
+
+@layer base {
+  :root { accent-color: var(--color-action); }
+
+  ::selection {
+    background: var(--color-selection);
+    color: var(--color-text);
+  }
+
+  *, *::before, *::after {
+    box-sizing: border-box;
+  }
+
+  body {
+    margin: 0;
+    background: var(--color-bg);
+    color: var(--color-text);
+    font: var(--text-base)/var(--leading-base) var(--font-sans);
+  }
+
+  button, input, select, textarea {
+    color: inherit;
+    font: inherit;
+  }
+
+  :focus-visible {
+    outline: var(--focus-ring-width) solid var(--color-focus);
+    outline-offset: var(--focus-ring-offset);
+  }
+
+  .app-header {
+    display: flex;
+    align-items: center;
+    gap: var(--space-3);
+    padding: var(--space-3) var(--space-5);
+    position: relative;
+    isolation: isolate;
+    background: var(--color-chrome);
+    color: var(--color-chrome-text);
+    font-family: var(--font-mono);
+  }
+
+  /* Brand layer: a quiet manga-ink sakura branch at the header's right edge, faded toward the
+     title. Screen blending drops the drawing's black fills into the header in both themes. */
+  .app-header::after {
+    content: "";
+    position: absolute;
+    inset-block: 0;
+    inset-inline-end: 0;
+    z-index: -1;
+    inline-size: 360px;
+    background: url("./sakura-tree.svg") right bottom / auto 100% no-repeat;
+    mix-blend-mode: screen;
+    pointer-events: none;
+  }
+
+  @media (max-width: 48rem) {
+    .app-header::after { display: none; }
+  }
+
+  .app-mark {
+    display: block;
+    inline-size: var(--space-6);
+    block-size: var(--space-6);
+    flex: none;
+    background-color: var(--color-chrome-accent, var(--color-accent));
+    image-rendering: pixelated;
+  }
+
+  .app-header :focus-visible {
+    outline-color: var(--color-chrome-text);
+  }
+
+  .workspace-tabs {
+    display: flex;
+    gap: var(--space-5);
+    border-block-end: var(--border-width) solid var(--color-border);
+  }
+  .workspace-tabs [role="tab"] {
+    padding: var(--space-2) var(--space-1) var(--space-3);
+    background: transparent;
+    border: 0;
+    border-block-end: var(--tab-underline-width) solid transparent;
+    color: var(--color-text-muted);
+    cursor: pointer;
+    font-weight: var(--weight-strong);
+  }
+  .workspace-tabs [role="tab"][aria-selected="true"] {
+    color: var(--color-text);
+    border-block-end-color: var(--color-action);
+  }
+
+  .panel {
+    background: var(--color-surface);
+    border: var(--border-width) solid var(--color-border);
+    border-radius: var(--radius);
+  }
+
+  .button {
+    padding: var(--space-2) var(--space-3);
+    background: var(--color-surface-raised);
+    border: var(--border-width) solid var(--color-control);
+    border-radius: var(--radius-sm);
+    cursor: pointer;
+  }
+
+  .button:hover {
+    border-color: var(--color-action);
+  }
+
+  .button--primary, .button[aria-pressed="true"] {
+    background: var(--color-action);
+    border-color: var(--color-action);
+    color: var(--color-on-action);
+    font-weight: var(--weight-strong);
+  }
+
+  .readout, .status {
+    font-family: var(--font-mono);
+    font-variant-numeric: tabular-nums;
+  }
+
+  .status {
+    display: inline-flex;
+    align-items: baseline;
+    gap: var(--space-2);
+    color: var(--color-text-muted);
+    font-size: var(--text-sm);
+  }
+
+  .status::before {
+    content: "";
+    flex: none;
+    inline-size: var(--led-size);
+    block-size: var(--led-size);
+    background: currentColor;
+  }
+
+  .status[data-tone="success"] { color: var(--color-ok); }
+  .status[data-tone="warning"] { color: var(--color-warn); }
+  .status[data-tone="danger"] { color: var(--color-danger); }
+}

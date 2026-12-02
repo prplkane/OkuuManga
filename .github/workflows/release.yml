@@ -1,0 +1,187 @@
+name: Desktop release
+
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  RUSTUP_TOOLCHAIN: 1.98.1
+  CARGO_INCREMENTAL: "0"
+  CARGO_PROFILE_TEST_DEBUG: "0"
+  CARGO_PROFILE_DEV_DEBUG: "0"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-2025
+            artifact: windows-candidate
+          - os: macos-15
+            artifact: macos-arm64
+    runs-on: ${{ matrix.os == 'windows-2025' && vars.WINDOWS_BUILD_RUNNER || matrix.os }}
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10.27.0
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - run: pnpm install --frozen-lockfile
+      - name: Check the release version
+        run: node -e "if (process.env.GITHUB_REF_TYPE === 'tag' && process.env.GITHUB_REF_NAME !== 'v' + require('./apps/desktop/src-tauri/tauri.conf.json').version) process.exit(1)"
+      - run: rustup toolchain install 1.98.1 --profile minimal --component rustfmt
+      - if: runner.os == 'Windows'
+        run: cargo fmt --all -- --check
+      - if: runner.os == 'Windows'
+        run: cargo test --workspace --locked
+      - if: runner.os == 'Windows'
+        run: pnpm test
+      - name: Install the Azure signing tool
+        if: runner.os == 'Windows' && vars.WINDOWS_SIGNING_ENDPOINT != ''
+        run: cargo install --locked --version 0.12.0 artifact-signing-cli
+      - name: Build the Windows installer
+        if: runner.os == 'Windows'
+        shell: pwsh
+        env:
+          SIGN_ENDPOINT: ${{ vars.WINDOWS_SIGNING_ENDPOINT }}
+          SIGN_ACCOUNT: ${{ vars.WINDOWS_SIGNING_ACCOUNT }}
+          SIGN_PROFILE: ${{ vars.WINDOWS_SIGNING_PROFILE }}
+          CERT_THUMBPRINT: ${{ vars.WINDOWS_CERTIFICATE_THUMBPRINT }}
+          AZURE_CLIENT_ID: ${{ secrets.AZURE_CLIENT_ID }}
+          AZURE_CLIENT_SECRET: ${{ secrets.AZURE_CLIENT_SECRET }}
+          AZURE_TENANT_ID: ${{ secrets.AZURE_TENANT_ID }}
+        run: |
+          $options = @()
+          if ($env:SIGN_ENDPOINT -and $env:CERT_THUMBPRINT) { throw 'Select one Windows signing provider.' }
+          if ($env:SIGN_ENDPOINT) {
+            foreach ($name in 'SIGN_ACCOUNT','SIGN_PROFILE','AZURE_CLIENT_ID','AZURE_CLIENT_SECRET','AZURE_TENANT_ID') {
+              if (![Environment]::GetEnvironmentVariable($name)) { throw "Missing $name" }
+            }
+            $windows = @{ signCommand = @{ cmd = 'artifact-signing-cli'; args = @('-e',$env:SIGN_ENDPOINT,'-a',$env:SIGN_ACCOUNT,'-c',$env:SIGN_PROFILE,'%1') } }
+          } elseif ($env:CERT_THUMBPRINT) {
+            $windows = @{ certificateThumbprint = $env:CERT_THUMBPRINT; digestAlgorithm = 'sha256'; timestampUrl = 'http://timestamp.digicert.com'; tsp = $true }
+          }
+          if ($windows) {
+            $config = Join-Path $env:RUNNER_TEMP 'okuu-signing.json'
+            @{ bundle = @{ windows = $windows } } | ConvertTo-Json -Depth 5 | Set-Content -Encoding utf8 $config
+            $options = @('--config', $config)
+          }
+          pnpm.cmd --filter @okuu/desktop exec tauri build --ci --bundles nsis @options '--' --locked
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          $installer = Get-Item target/release/bundle/nsis/*-setup.exe
+          if ($windows) {
+            foreach ($file in $installer.FullName, (Resolve-Path target/release/okuu-desktop.exe).Path) {
+              if ((Get-AuthenticodeSignature -LiteralPath $file).Status -ne 'Valid') { throw 'Windows signature verification failed.' }
+            }
+          }
+          cargo run --locked -p okuu-cli -- hardware-fixture out/sample
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path out/candidate | Out-Null
+          Copy-Item -LiteralPath $installer.FullName -Destination out/candidate
+          Copy-Item -LiteralPath out/sample/okuu-clara-bw-test-source.cbz -Destination out/candidate
+      - name: Import the Developer ID certificate
+        if: runner.os == 'macOS' && vars.APPLE_SIGNING_IDENTITY != ''
+        uses: apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c # v7.2.0
+        with:
+          p12-file-base64: ${{ secrets.APPLE_CERTIFICATE }}
+          p12-password: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+      - name: Build the macOS disk image
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          APPLE_SIGNING_IDENTITY: ${{ vars.APPLE_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [[ -n "$APPLE_SIGNING_IDENTITY" ]]; then
+            : "${APPLE_ID:?}" "${APPLE_PASSWORD:?}" "${APPLE_TEAM_ID:?}"
+          else
+            export APPLE_SIGNING_IDENTITY=-
+            unset APPLE_ID APPLE_PASSWORD APPLE_TEAM_ID
+          fi
+          pnpm --filter @okuu/desktop exec tauri build --ci --bundles dmg -- --locked
+          if [[ "$APPLE_SIGNING_IDENTITY" != "-" ]]; then
+            codesign --verify --strict --deep target/release/bundle/macos/OkuuManga.app
+            xcrun stapler validate target/release/bundle/macos/OkuuManga.app
+          fi
+          mkdir -p out/candidate
+          cp target/release/bundle/dmg/*.dmg out/candidate/
+          (cd out/candidate && shasum -a 256 *.dmg > macos-arm64.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ matrix.artifact }}
+          path: out/candidate/*
+          if-no-files-found: error
+          retention-days: 7
+
+  windows-install:
+    needs: build
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-candidate
+          path: candidate
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.13"
+      - run: python -m pip install playwright==1.58.0 pywin32==311
+      - name: Install, convert, restart and uninstall on a fresh VM
+        shell: bash
+        working-directory: candidate
+        run: |
+          python ../scripts/test_windows_installer.py --shortcuts ./*-setup.exe okuu-clara-bw-test-source.cbz
+          sha256sum *-setup.exe > windows-x64.sha256
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: windows-x64
+          path: |
+            candidate/*-setup.exe
+            candidate/windows-x64.sha256
+          if-no-files-found: error
+
+  draft:
+    if: github.ref_type == 'tag'
+    needs: [build, windows-install]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: windows-x64
+          path: release
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: macos-arm64
+          path: release
+      - name: Verify and attach the installers to a draft release
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          sha256sum -c windows-x64.sha256 macos-arm64.sha256
+          if draft=$(gh release view "$GITHUB_REF_NAME" --json isDraft --jq .isDraft); then
+            [[ "$draft" == true ]] || { echo "Release already published"; exit 1; }
+            gh release upload "$GITHUB_REF_NAME" --clobber ./*
+          else
+            gh release create "$GITHUB_REF_NAME" --verify-tag --draft --generate-notes ./*
+          fi

@@ -1,0 +1,32 @@
+[package]
+name = "okuu-sources"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+okuu-core.workspace = true
+okuu-metadata.workspace = true
+okuu-converter.workspace = true
+reqwest.workspace = true
+httpdate = "1"
+percent-encoding = "2"
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+quick-xml.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+image.workspace = true
+tempfile = "3"
+uuid = { version = "1", features = ["serde", "v4"] }
+
+[target.'cfg(windows)'.dependencies]
+keyring = { version = "3.6.3", features = ["windows-native"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+keyring = { version = "3.6.3", features = ["apple-native"] }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+keyring = { version = "3.6.3", features = ["sync-secret-service", "crypto-rust", "vendored"] }

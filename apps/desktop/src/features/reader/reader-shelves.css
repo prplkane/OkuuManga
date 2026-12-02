@@ -1,0 +1,74 @@
+.reader-browse { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-3); }
+.reader-browse-bar, .reader-scopes, .reader-breadcrumb { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.reader-browse-bar { justify-content: space-between; border-block-end: 1px solid var(--color-border); }
+.reader-browse-bar .reader-layout { margin-block-end: var(--space-1); }
+.reader-scopes button, .reader-suggestion-toggle, .reader-shelf-card {
+  font: inherit; color: var(--color-text); cursor: pointer;
+}
+.reader-scopes button {
+  background: transparent; border: 0; border-block-end: var(--tab-underline-width) solid transparent;
+  padding: var(--space-2) var(--space-3); color: var(--color-text-muted); font-weight: var(--weight-strong);
+}
+.reader-scopes button[aria-pressed="true"] { color: var(--color-text); border-block-end-color: var(--color-action); }
+.reader-scopes button:hover, .reader-suggestion-toggle:hover { background: var(--color-surface-raised); }
+.reader-scopes .series-accent { color: var(--color-action); }
+.reader-scopes .series-accent[aria-pressed="true"] { color: var(--color-action); background: var(--color-selection); }
+.reader-identity, .reader-name-form { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: end; }
+.reader-identity { margin-block-end: var(--space-3); }
+.reader-identity .reader-device { flex: 0 1 26rem; min-width: 0; }
+.reader-name-form { flex: 0 1 32rem; }
+.reader-name-form .field { flex: 1 1 12rem; min-width: 0; }
+.reader-name-form small, .reader-name-form [role="alert"] { flex-basis: 100%; }
+.reader-breadcrumb h3 { margin: 0; overflow-wrap: anywhere; }
+.reader-suggestion-bar { border: 1px solid var(--color-border); background: var(--color-surface); }
+.reader-suggestion-toggle {
+  display: flex; align-items: center; flex-wrap: wrap; gap: var(--space-2); inline-size: 100%; padding: var(--space-2) var(--space-3);
+  border: 0; background: transparent; text-align: start;
+}
+.reader-suggestion-toggle .item-sub { margin: 0; }
+.reader-suggestion-action { margin-inline-start: auto; color: var(--color-text-muted); }
+.reader-suggestion-action span { color: var(--color-action); }
+.reader-count { padding-inline: var(--space-1); background: var(--color-selection); color: var(--color-action); font-variant-numeric: tabular-nums; }
+.reader-suggestion-bar > .reader-tool-body { border-block-start: 1px solid var(--color-border); }
+.reader-shelves { display: grid; gap: var(--space-3); list-style: none; margin: 0; padding: 0; }
+.reader-shelves--grid { grid-template-columns: repeat(auto-fill, minmax(min(100%, 13rem), 1fr)); }
+.reader-shelves li, .reader-shelf-caption { min-inline-size: 0; }
+.reader-shelf-card {
+  display: flex; flex-direction: column; padding: 0; width: 100%; height: 100%; text-align: start;
+  background: var(--color-surface); border: 1px solid var(--color-border); border-radius: var(--radius-sm, 2px);
+}
+.reader-shelf-card:hover { border-color: var(--color-border-strong); }
+.reader-shelf-art {
+  display: grid; place-items: center; width: 100%; height: 7.5rem; overflow: hidden; border-block-end: 1px solid var(--color-border);
+  background-color: var(--color-surface-raised); background-image: radial-gradient(var(--color-border) .7px, transparent .9px); background-size: 5px 5px;
+}
+.reader-cover-stack { position: relative; display: block; width: 4.55rem; height: 5.75rem; }
+.reader-cover-stack > span { position: absolute; inset: 0; }
+.reader-cover-stack .reader-cover { width: 100%; height: 100%; background: var(--color-surface); border-color: var(--color-border-strong); }
+.reader-cover-stack .stack-back { transform: translate(10px, -1px) rotate(8deg); }
+.reader-cover-stack .stack-middle { transform: translate(5px, 0) rotate(4deg); }
+.reader-cover-stack .stack-front { transform: translate(-3px, 2px) rotate(-3deg); }
+.reader-shelf-caption { position: relative; display: grid; gap: var(--space-1); align-content: center; flex: 1; width: 100%; padding: var(--space-3) 2rem var(--space-3) var(--space-3); overflow-wrap: anywhere; }
+.reader-shelf-caption .item-sub { margin: 0; }
+.reader-shelf-caption::after { content: "›"; position: absolute; right: var(--space-3); top: 50%; transform: translateY(-50%); color: var(--color-action); font-size: 1.25rem; }
+.reader-shelves--list .reader-shelf-card { flex-direction: row; }
+.reader-shelves--list .reader-shelf-art { width: 5rem; height: 4.75rem; flex: none; border: 0; border-inline-end: 1px solid var(--color-border); }
+.reader-shelves--list .reader-cover-stack { width: 2.4rem; height: 3.3rem; }
+.reader-books li[data-editing="true"] { outline: 2px solid var(--color-action); outline-offset: 2px; }
+.reader-book-dialog {
+  position: fixed; inset: auto; margin: 0; width: min(23rem, calc(100vw - 16px)); max-height: calc(100dvh - 16px);
+  overflow: auto; overscroll-behavior: contain; box-sizing: border-box; color: var(--color-text); background: var(--color-surface-raised);
+  border: 1px solid var(--color-border-strong); border-block-start: 3px solid var(--color-action);
+  border-radius: var(--radius-sm, 2px); padding: var(--space-3); box-shadow: 4px 4px 0 var(--color-border);
+}
+.reader-book-dialog::backdrop { background: transparent; }
+.reader-book-dialog[open], .reader-book-form, .reader-book-diff { display: grid; gap: var(--space-3); }
+.reader-book-dialog-header { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: var(--space-2); border-block-end: 1px solid var(--color-border); padding-block-end: var(--space-2); }
+.reader-book-dialog-header h3, .reader-book-diff, .reader-book-diff dd { margin: 0; }
+.reader-book-dialog-header > div, .reader-book-diff dd { overflow-wrap: anywhere; }
+.reader-book-dialog-header .reader-cover { width: 2rem; height: 2.7rem; }
+.reader-book-fields { display: grid; grid-template-columns: minmax(0, 1fr) minmax(6rem, 30%); gap: var(--space-2); }
+.reader-book-dialog .field, .reader-book-dialog input { min-width: 0; width: 100%; }
+.reader-book-diff dt { font-weight: var(--weight-strong); }
+.reader-book-diff dd span { color: var(--color-text-muted); margin-inline-end: var(--space-1); }
+@media (max-width: 42rem) { .reader-suggestion-summary { display: none; } }

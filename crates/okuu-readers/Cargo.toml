@@ -1,0 +1,25 @@
+[package]
+name = "okuu-readers"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+okuu-core.workspace = true
+okuu-kobo = { path = "../okuu-kobo" }
+serde.workspace = true
+serde_json.workspace = true
+rusqlite.workspace = true
+regex.workspace = true
+sha2.workspace = true
+tempfile = "3"
+zip.workspace = true
+image.workspace = true
+roxmltree = "0.21"
+percent-encoding = "2"
+base64 = "0.22"
+okuu-metadata.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Storage_FileSystem"] }
+windows = { version = "0.62", features = ["Media_Ocr", "Globalization", "Graphics_Imaging", "Storage_Streams", "Foundation_Collections"] }

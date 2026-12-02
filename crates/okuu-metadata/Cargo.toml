@@ -1,0 +1,23 @@
+[package]
+name = "okuu-metadata"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+okuu-core.workspace = true
+okuu-converter.workspace = true
+tempfile = "3"
+quick-xml.workspace = true
+regex.workspace = true
+reqwest.workspace = true
+rusqlite.workspace = true
+httpdate = "1"
+dirs = "7"
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+zip.workspace = true
+
+[dev-dependencies]
+image.workspace = true

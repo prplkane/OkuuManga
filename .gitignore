@@ -1,0 +1,43 @@
+# Rust / Cargo
+/target/
+**/*.rs.bk
+
+# Node / Frontend / Tauri
+node_modules/
+dist/
+dist-ssr/
+*.local
+apps/desktop/src-tauri/target/
+apps/desktop/src-tauri/gen/schemas/
+
+# Local test outputs, Kobo backups, personal libraries and books
+/out/
+/tmp/
+*.kepub.epub
+*.epub
+*.cbz
+*.cbr
+*.7z
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm
+*.kobo/
+*.downloads/
+*.bak
+
+# Local credentials, signing material and test caches
+.env
+.env.*
+*.pfx
+*.p12
+*.p8
+*.key
+*.pem
+*.exe
+*.msi
+*.dmg
+__pycache__/
+
+# OS / Editor
+.DS_Store
+Thumbs.db

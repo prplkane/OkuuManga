@@ -1,0 +1,25 @@
+[package]
+name = "okuu-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "okuu"
+path = "src/main.rs"
+
+[dependencies]
+okuu-readers = { path = "../okuu-readers" }
+okuu-kobo = { path = "../okuu-kobo" }
+okuu-sources = { path = "../okuu-sources" }
+okuu-core.workspace = true
+okuu-metadata.workspace = true
+okuu-converter.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+image.workspace = true
+zip.workspace = true
+tempfile = "3"
+
+[dev-dependencies]
+rusqlite.workspace = true

@@ -1,0 +1,71 @@
+.reader-sync > .section-note { margin: var(--space-1) 0 0; }
+.kobo-controls > .section-note, .kobo-controls > .kobo-volumes { margin: 0; }
+.transfer-volumes {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(16rem, 100%), 1fr));
+  gap: var(--space-2);
+  max-block-size: 23rem;
+  overflow: auto;
+  padding: 4px;
+}
+.transfer-volume {
+  display: grid;
+  grid-template-columns: auto 2.75rem minmax(0, 1fr);
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+.transfer-volume:has(input:checked) {
+  background: var(--color-selection);
+  box-shadow: inset 0 -3px var(--color-accent);
+}
+.transfer-volume:has(input:focus-visible) { outline: 2px solid var(--color-focus); outline-offset: 1px; }
+.transfer-volume input { margin: 0; }
+.transfer-volume img { width: 2.75rem; height: 3.75rem; object-fit: contain; }
+.transfer-book-text { display: grid; gap: .1rem; overflow-wrap: anywhere; }
+.transfer-book-text span, .transfer-book-text small { font-size: var(--text-xs); color: var(--color-text-muted); }
+.transfer-selection { display: grid; gap: var(--space-1); font-size: var(--text-sm); }
+.transfer-selection ul {
+  display: flex;
+  flex-wrap: wrap;
+  gap: .25rem .5rem;
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-block-size: 8rem;
+  overflow: auto;
+}
+.transfer-selection li { padding: .1rem .45rem; border: 1px solid var(--color-border); background: var(--color-surface); }
+.transfer-action { display: inline-flex; align-items: stretch; justify-self: start; anchor-name: var(--help-anchor); }
+.transfer-help {
+  font: inherit;
+  font-weight: var(--weight-strong);
+  width: 1.85rem;
+  cursor: help;
+  color: var(--color-text-muted);
+  background: var(--color-surface);
+  border: 1px solid var(--color-control);
+  border-inline-start: 0;
+}
+.transfer-help:hover, .transfer-help:focus-visible { color: var(--color-action); }
+.transfer-help-popover {
+  position: fixed;
+  position-anchor: var(--help-anchor);
+  inset: auto;
+  position-area: block-end span-inline-end;
+  position-try-fallbacks: flip-block, flip-inline, flip-block flip-inline;
+  width: min(19rem, calc(100vw - 1.5rem));
+  margin: .3rem 0;
+  padding: .65rem .8rem;
+  border: 1px solid var(--color-control);
+  border-radius: var(--radius-sm);
+  box-shadow: var(--shadow-hard);
+  color: var(--color-text);
+  background: var(--color-surface-raised);
+  font-size: var(--text-sm);
+  line-height: 1.45;
+}
+.transfer-help-popover p { margin: .2rem 0 0; }

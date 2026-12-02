@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>OkuuManga desktop styles</title>
+  <link rel="stylesheet" href="../apps/desktop/src/styles/index.css">
+  <style>
+    main {
+      max-inline-size: 64rem;
+      margin-inline: auto;
+      padding: var(--space-6) var(--space-4);
+    }
+
+    .app-header { padding-inline: max(var(--space-4), calc((100% - 62rem) / 2)); }
+    .proof {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+      align-items: center;
+      gap: var(--space-6);
+      margin-block-end: var(--space-6);
+    }
+    .proof figure { margin: 0; }
+    .proof figure img {
+      display: block;
+      inline-size: 100%;
+      block-size: auto;
+      border: 2px solid var(--color-text);
+      box-shadow: var(--shadow-hard);
+    }
+    figcaption {
+      display: flex;
+      justify-content: space-between;
+      gap: var(--space-3);
+      margin-block-start: var(--space-2);
+      font-size: var(--text-sm);
+    }
+    figcaption .readout { color: var(--color-text-muted); white-space: nowrap; }
+
+    h1, caption {
+      margin: 0;
+      font-weight: var(--weight-strong);
+      line-height: var(--leading-tight);
+    }
+
+    h1 { font-size: clamp(var(--text-xl), 3.5vw, calc(2 * var(--text-lg))); }
+    .appearance {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: end;
+      gap: var(--space-3) var(--space-5);
+      margin: var(--space-5) 0;
+    }
+    fieldset { margin: 0; padding: 0; border: 0; }
+    legend { margin-block-end: var(--space-2); padding: 0; }
+    .choices { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+    .swatches {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      padding: 0;
+      margin: 0;
+      list-style: none;
+      font: var(--text-sm)/var(--leading-base) var(--font-mono);
+    }
+    .swatches li::before {
+      content: "";
+      display: block;
+      block-size: var(--space-3);
+      margin-block-end: var(--space-1);
+      background: var(--sample);
+    }
+    .swatches .paper { --sample: var(--color-bg); }
+    .swatches .paper::before { border: var(--border-width) solid var(--color-border); }
+    .swatches .ink { --sample: var(--color-text); }
+    .swatches .tone { --sample: var(--color-border-strong); }
+    .swatches .accent { --sample: var(--color-action); }
+    .panel { padding: var(--space-4); }
+    .example-panel { margin-block-start: var(--space-4); }
+    .example-panel p { margin: 0; }
+    table { width: 100%; border-collapse: collapse; text-align: start; }
+    caption { padding-block-end: var(--space-4); text-align: start; font-size: var(--text-lg); }
+    th, td { padding: var(--space-3) var(--space-2); vertical-align: top; text-align: start; }
+    th { color: var(--color-text-muted); font-size: var(--text-sm); }
+    td { border-top: var(--border-width) solid var(--color-border); }
+    th:first-child, td:first-child { padding-inline-start: 0; }
+    th:last-child, td:last-child { padding-inline-end: 0; }
+    th:nth-child(2), td:nth-child(2) { text-align: end; }
+    .volume { display: block; color: var(--color-text-muted); font-size: var(--text-sm); }
+    @media (max-width: 44rem) {
+      .proof { grid-template-columns: 1fr; gap: var(--space-5); }
+    }
+  </style>
+</head>
+<body>
+  <header class="app-header">
+    <img class="app-mark" src="../apps/desktop/src/styles/pixel-book.png" width="16" height="16" alt="">
+    <span>OkuuManga</span>
+  </header>
+  <main>
+    <div class="proof">
+      <div>
+        <h1>Desktop style reference</h1>
+        <div class="appearance">
+          <fieldset>
+            <legend>Appearance</legend>
+            <div class="choices">
+              <button class="button" type="button" data-choice="system" aria-pressed="true">System</button>
+              <button class="button" type="button" data-choice="paper" aria-pressed="false">Light</button>
+              <button class="button" type="button" data-choice="night" aria-pressed="false">Dark</button>
+            </div>
+          </fieldset>
+        </div>
+        <ul class="swatches" aria-label="Palette colors">
+          <li class="paper">Paper</li>
+          <li class="ink">Ink</li>
+          <li class="tone">Tone</li>
+          <li class="accent">Accent</li>
+        </ul>
+      </div>
+      <figure>
+        <img src="assets/moon-rabbit-bookshop.webp" width="1024" height="512" alt="A rabbit bookseller reads behind a counter stacked with books.">
+        <figcaption>
+          <span>The Moon Rabbit’s Bookshop</span>
+          <span class="readout">Volume 1</span>
+        </figcaption>
+      </figure>
+    </div>
+    <div id="tab-examples" class="workspace-tabs" role="tablist" aria-label="Component examples">
+      <button type="button" role="tab" id="queue-tab" aria-selected="true" aria-controls="queue-example">Transfer queue</button>
+      <button type="button" role="tab" id="focus-tab" aria-selected="false" aria-controls="focus-example" tabindex="-1">Keyboard focus</button>
+    </div>
+    <div class="panel example-panel" role="tabpanel" id="queue-example" aria-labelledby="queue-tab" tabindex="0">
+      <table>
+        <caption>Sample transfer queue</caption>
+        <thead>
+          <tr><th scope="col">Series and volume</th><th scope="col">Pages</th><th scope="col">Status</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td>The Moon Rabbit’s Bookshop <span class="volume">Volume 1</span></td>
+            <td class="readout">184</td>
+            <td><span class="status" data-tone="success">Imported</span></td>
+          </tr>
+          <tr>
+            <td>The Moon Rabbit’s Bookshop <span class="volume">Volume 2</span></td>
+            <td class="readout">208</td>
+            <td><span class="status">Waiting for Kobo</span></td>
+          </tr>
+          <tr>
+            <td>Lanterns of the North <span class="volume">Volume 1</span></td>
+            <td class="readout">196</td>
+            <td><span class="status" data-tone="warning">Needs space</span></td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="panel example-panel" role="tabpanel" id="focus-example" aria-labelledby="focus-tab" tabindex="0" hidden>
+      <p>The underline marks the selected tab. Press <kbd>Tab</kbd> to move the outer focus box onto this panel.
+        Press <kbd>Shift</kbd> + <kbd>Tab</kbd> to see both marks on the tab again.</p>
+    </div>
+  </main>
+  <script>
+    const exampleTabs = Array.from(document.querySelectorAll(".workspace-tabs [role=tab]"));
+    function selectExample(tab) {
+      for (const item of exampleTabs) {
+        const selected = item === tab;
+        item.setAttribute("aria-selected", String(selected));
+        item.tabIndex = selected ? 0 : -1;
+        document.getElementById(item.getAttribute("aria-controls")).hidden = !selected;
+      }
+      tab.focus();
+    }
+    exampleTabs.forEach((tab, index) => {
+      tab.addEventListener("click", () => selectExample(tab));
+      tab.addEventListener("keydown", (event) => {
+        const count = exampleTabs.length;
+        const next = {
+          ArrowLeft: (index + count - 1) % count,
+          ArrowRight: (index + 1) % count,
+          Home: 0,
+          End: count - 1,
+        }[event.key];
+        if (next === undefined) return;
+        event.preventDefault();
+        selectExample(exampleTabs[next]);
+      });
+    });
+
+    const themeButtons = document.querySelectorAll("button[data-choice]");
+    for (const button of themeButtons) {
+      button.addEventListener("click", () => {
+        const theme = button.dataset.choice;
+        if (theme === "system") {
+          document.documentElement.removeAttribute("data-theme");
+        } else {
+          document.documentElement.dataset.theme = theme;
+        }
+        for (const choice of themeButtons) {
+          choice.setAttribute("aria-pressed", String(choice === button));
+        }
+      });
+    }
+  </script>
+</body>
+</html>

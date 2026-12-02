@@ -1,0 +1,41 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "OkuuManga",
+  "version": "0.1.0",
+  "identifier": "app.okuumanga.desktop",
+  "build": {
+    "beforeDevCommand": "pnpm dev",
+    "devUrl": "http://localhost:1420",
+    "beforeBuildCommand": "pnpm build",
+    "frontendDist": "../dist"
+  },
+  "app": {
+    "windows": [
+      {
+        "title": "OkuuManga",
+        "width": 1120,
+        "height": 760,
+        "minWidth": 640,
+        "minHeight": 520
+      }
+    ],
+    "security": {
+      "csp": "default-src 'self'; connect-src 'self' ipc: http://ipc.localhost; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "publisher": "OkuuManga Contributors",
+    "license": "MIT",
+    "resources": {
+      "../../../LICENSE": "licenses/OkuuManga-MIT.txt",
+      "../src/styles/fonts/OFL.txt": "licenses/IBM-Plex-OFL.txt"
+    },
+    "targets": "all",
+    "icon": [
+      "icons/32x32.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ]
+  }
+}

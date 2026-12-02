@@ -1,0 +1,48 @@
+# OkuuManga
+
+OkuuManga brings manga imports, chapter downloads, volume packing, e-reader conversion and reviewed USB transfers into one desktop app. The built-in converter targets Kobo. The My Reader tab can also browse books on readers that mount as folders.
+
+- **Library** imports CBZ, ZIP and 7z archives or image folders, packs chapters into volumes and converts them to KEPUB with a side-by-side page preview.
+- **Discover** downloads chapters from MangaDex, OPDS catalogs such as Suwayomi, Komga and Kavita, or a direct CBZ link through one resumable queue.
+- **My Reader** previews every USB transfer before it runs, browses the series and collections saved on the reader, and suggests series, author collections and author credits for review.
+
+Original imports are kept unchanged. Changes to a Kobo catalog are previewed first and saved with a backup.
+
+## Install on Windows
+
+Open the Windows x64 file ending in `-setup.exe`. It installs for the current user and adds OkuuManga to the Start menu. Setup uses the installed Microsoft Edge WebView2 runtime or downloads it if needed. Early builds are unsigned, so Windows may show an unknown-publisher or SmartScreen prompt. Compare the installer with the SHA-256 supplied with the same build.
+
+Windows Settings can uninstall the app. The default uninstall preserves the local library and converted books.
+
+## Quick start
+
+1. In **Settings**, choose your reader model.
+2. In **Library**, import a CBZ and choose **Convert**.
+3. Connect the reader over USB, open **My Reader** and choose **Refresh readers**.
+4. Select the volume, choose **Preview sync**, review the transfer and choose **Apply reviewed sync**.
+5. Choose **Eject reader** and unplug when **Safe to unplug** appears.
+
+## Documentation
+
+- [User guide](docs/usage.md) covers Library, Discover and My Reader.
+- [Building and testing](docs/development.md) covers the repository layout, checks and release builds.
+- [Acceptance checklist](docs/kobo-acceptance.md) lists the Windows and Kobo checks for a release.
+- [Desktop styles](docs/design.md) describes the palette, tokens and keyboard focus rules.
+
+## Build from source
+
+Install the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/), Rust, Node.js and pnpm. The release workflow uses Rust 1.98.1, Node 24 and pnpm 10.27.0.
+
+```sh
+pnpm install --frozen-lockfile
+cargo fmt --all -- --check
+cargo test --workspace --locked
+pnpm test
+pnpm --filter @okuu/desktop exec tauri build --ci --bundles nsis
+```
+
+On Windows the installer is under `target/release/bundle/nsis/`.
+
+## License
+
+OkuuManga’s original code is MIT licensed. The installer includes the project license and the SIL Open Font License for IBM Plex. [MIT license](LICENSE) · [IBM Plex license](apps/desktop/src/styles/fonts/OFL.txt)

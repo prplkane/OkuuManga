@@ -1,0 +1,63 @@
+/* OkuuManga's print palette, the only one the app ships. Each theme block also sets color-scheme,
+   so native controls (search fields, checkboxes, scrollbars, menus) match the palette. */
+:root {
+  color-scheme: light;
+  --knob-accent-manual: #ba3425;
+  --knob-accent: #ff7964;
+  --color-bg: #f4f3ef;
+  --color-surface: #fffefb;
+  --color-surface-raised: #ffffff;
+  --color-text: #191919;
+  --color-text-muted: #575754;
+  --color-border: #c8c8c4;
+  --color-border-strong: #71716d;
+  --color-control: var(--color-border-strong);
+  --color-action: var(--knob-accent-manual);
+  --color-on-action: #ffffff;
+  --color-accent: var(--color-action);
+  --color-focus: var(--color-action);
+  --color-selection: #f5dfda;
+  --color-chrome: #191919;
+  --color-chrome-text: #fffefb;
+  --color-chrome-muted: #c8c8c4;
+  --color-chrome-accent: var(--knob-accent);
+  --color-logo-ink: #191919;
+  --color-ok: var(--color-text);
+  --color-info: var(--color-text-muted);
+  --color-warn: var(--color-action);
+  --color-danger: #90291f;
+}
+
+:root:is([data-theme="night"], [data-theme="terminal"]) {
+  color-scheme: dark;
+  --color-bg: #171717;
+  --color-surface: #222222;
+  --color-surface-raised: #2c2c2c;
+  --color-text: #f5f4ef;
+  --color-text-muted: #b9b9b4;
+  --color-border: #484846;
+  --color-border-strong: #91918b;
+  --color-action: var(--knob-accent);
+  --color-on-action: #191919;
+  --color-selection: #452b26;
+  --color-chrome: #101010;
+  --color-danger: #ffa795;
+}
+
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme]) {
+    color-scheme: dark;
+    --color-bg: #171717;
+    --color-surface: #222222;
+    --color-surface-raised: #2c2c2c;
+    --color-text: #f5f4ef;
+    --color-text-muted: #b9b9b4;
+    --color-border: #484846;
+    --color-border-strong: #91918b;
+    --color-action: var(--knob-accent);
+    --color-on-action: #191919;
+    --color-selection: #452b26;
+    --color-chrome: #101010;
+    --color-danger: #ffa795;
+  }
+}

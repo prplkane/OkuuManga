@@ -1,0 +1,36 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/okuu-core",
+    "crates/okuu-metadata",
+    "crates/okuu-converter",
+    "crates/okuu-cli",
+    "crates/okuu-kobo",
+    "crates/okuu-readers",
+    "crates/okuu-sources",
+    "apps/desktop/src-tauri",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+license = "MIT"
+authors = ["OkuuManga Contributors"]
+
+[workspace.dependencies]
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+sha2 = "0.10"
+regex = "1.11"
+quick-xml = "0.37"
+rusqlite = { version = "0.34", features = ["bundled", "backup"] }
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json", "rustls-tls"] }
+image = { version = "0.25", default-features = false, features = ["jpeg", "png", "webp", "gif", "bmp"] }
+fast_image_resize = "5.1"
+rayon = "1.10"
+zip = { version = "9.0.5", default-features = false, features = ["deflate"] }
+sevenz-rust2 = "0.21.1"
+okuu-core = { path = "crates/okuu-core" }
+okuu-metadata = { path = "crates/okuu-metadata" }
+okuu-converter = { path = "crates/okuu-converter" }
