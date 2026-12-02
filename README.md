@@ -2,6 +2,8 @@
 
 OkuuManga brings manga imports, chapter downloads, volume packing, e-reader conversion and reviewed USB transfers into one desktop app. The built-in converter targets Kobo. The My Reader tab can also browse books on readers that mount as folders.
 
+![The Library tab with four series shown as covers and the details of the selected book](docs/assets/library.png)
+
 - **Library** imports CBZ, ZIP and 7z archives or image folders, packs chapters into volumes and converts them to KEPUB with a side-by-side page preview.
 - **Discover** downloads chapters from MangaDex, OPDS catalogs such as Suwayomi, Komga and Kavita, or a direct CBZ link through one resumable queue.
 - **My Reader** previews every USB transfer before it runs, browses the series and collections saved on the reader, and suggests series, author collections and author credits for review.

@@ -2983,7 +2983,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-cli"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "image",
  "okuu-converter",
@@ -3001,7 +3001,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-converter"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fast_image_resize",
  "image",
@@ -3017,7 +3017,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-core"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "rusqlite",
  "serde",
@@ -3029,7 +3029,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-desktop"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "dunce",
@@ -3053,7 +3053,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-kobo"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "fs2",
  "image",
@@ -3072,7 +3072,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-metadata"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "dirs",
  "httpdate",
@@ -3092,7 +3092,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-readers"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "base64 0.22.1",
  "image",
@@ -3114,7 +3114,7 @@ dependencies = [
 
 [[package]]
 name = "okuu-sources"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "httpdate",
  "image",
