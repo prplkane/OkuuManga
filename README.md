@@ -47,4 +47,6 @@ On Windows the installer is under `target/release/bundle/nsis/`.
 
 ## License
 
-OkuuManga’s original code is MIT licensed. The installer includes the project license and the SIL Open Font License for IBM Plex. [MIT license](LICENSE) · [IBM Plex license](apps/desktop/src/styles/fonts/OFL.txt)
+OkuuManga’s original code is MIT licensed. The installer includes the project license, the SIL Open Font License for IBM Plex and notices for the bundled third-party software. [MIT license](LICENSE) · [IBM Plex license](apps/desktop/src/styles/fonts/OFL.txt) · [Third-party notices](apps/desktop/src-tauri/licenses/THIRD-PARTY-NOTICES.txt)
+
+OkuuManga is an independent project. It is not affiliated with or endorsed by Rakuten Kobo, MangaDex, AniList, Komga, Kavita or Suwayomi.

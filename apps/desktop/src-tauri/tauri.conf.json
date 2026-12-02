@@ -29,7 +29,8 @@
     "license": "MIT",
     "resources": {
       "../../../LICENSE": "licenses/OkuuManga-MIT.txt",
-      "../src/styles/fonts/OFL.txt": "licenses/IBM-Plex-OFL.txt"
+      "../src/styles/fonts/OFL.txt": "licenses/IBM-Plex-OFL.txt",
+      "licenses/THIRD-PARTY-NOTICES.txt": "licenses/THIRD-PARTY-NOTICES.txt"
     },
     "targets": "all",
     "icon": [

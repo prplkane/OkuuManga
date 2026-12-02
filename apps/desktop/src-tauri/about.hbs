@@ -1,0 +1,17 @@
+Third-party software in OkuuManga
+
+OkuuManga includes the open-source components listed below. Each section
+names a license, the components distributed under it and the license text.
+
+{{#each licenses}}
+================================================================================
+{{{name}}} ({{{id}}})
+
+Used by:
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}{{#if crate.repository}}  {{{crate.repository}}}{{/if}}
+{{/each}}
+--------------------------------------------------------------------------------
+{{{text}}}
+
+{{/each}}

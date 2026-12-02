@@ -20,8 +20,10 @@ from zipfile import ZipFile
 import pywintypes
 import win32api
 import win32con
+import win32event
 import win32gui
 import win32process
+import win32security
 from win32com.client import Dispatch
 from playwright.sync_api import expect, sync_playwright
 
@@ -98,6 +100,25 @@ def choose_archive(pid, source):
     raise RuntimeError("The installed app did not open its file picker.")
 
 
+def start_as_user(exe, env):
+    # WebView2 ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS in an app that runs as administrator, which is how a
+    # hosted runner starts every process. Start the app with a standard user's token instead.
+    token = win32security.OpenProcessToken(win32api.GetCurrentProcess(), win32con.MAXIMUM_ALLOWED)
+    limited = win32security.CreateRestrictedToken(token, 0x4, None, None, None)  # LUA_TOKEN
+    medium = win32security.ConvertStringSidToSid("S-1-16-8192")
+    win32security.SetTokenInformation(limited, win32security.TokenIntegrityLevel, (medium, 0x20))  # SE_GROUP_INTEGRITY
+    startup = win32process.STARTUPINFO()
+    startup.dwFlags = win32con.STARTF_USESHOWWINDOW
+    startup.wShowWindow = win32con.SW_HIDE
+    process, _, pid, _ = win32process.CreateProcessAsUser(
+        limited, str(exe), None, None, None, False, win32con.CREATE_UNICODE_ENVIRONMENT, env, str(exe.parent), startup)
+    return process, pid
+
+
+def exited(process, wait_ms=0):
+    return win32event.WaitForSingleObject(process, wait_ms) == win32event.WAIT_OBJECT_0
+
+
 @contextmanager
 def launch(playwright, exe, env):
     with socket.socket() as probe:
@@ -106,15 +127,12 @@ def launch(playwright, exe, env):
     endpoint = f"http://127.0.0.1:{port}"
     env = dict(env, WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS=
                f"--remote-debugging-address=127.0.0.1 --remote-debugging-port={port}")
-    startup = subprocess.STARTUPINFO()
-    startup.dwFlags |= subprocess.STARTF_USESHOWWINDOW
-    startup.wShowWindow = win32con.SW_HIDE
-    proc = subprocess.Popen([str(exe)], cwd=exe.parent, env=env, startupinfo=startup)
+    process, pid = start_as_user(exe, env)
     try:
         deadline = time.monotonic() + 60
         while time.monotonic() < deadline:
-            if proc.poll() is not None:
-                raise RuntimeError(f"The installed app exited on startup ({proc.returncode}).")
+            if exited(process):
+                raise RuntimeError(f"The installed app exited on startup ({win32process.GetExitCodeProcess(process)}).")
             try:
                 with urlopen(endpoint + "/json/version", timeout=1):
                     break
@@ -133,16 +151,14 @@ def launch(playwright, exe, env):
         # Give the hidden native WebView input focus before sending keyboard events over CDP.
         library_tab.click()
         expect(library_tab).to_be_focused()
-        yield page, proc.pid
+        yield page, pid
     finally:
-        for hwnd in windows_for(proc.pid):
+        for hwnd in windows_for(pid):
             if win32gui.GetWindowText(hwnd) == PRODUCT:
                 win32gui.PostMessage(hwnd, win32con.WM_CLOSE, 0, 0)
-        try:
-            proc.wait(timeout=15)
-        except subprocess.TimeoutExpired:
-            proc.kill()
-            proc.wait()
+        if not exited(process, 15000):
+            win32process.TerminateProcess(process, 1)
+            exited(process, 15000)
             raise RuntimeError("The installed app did not close normally.")
 
 
@@ -238,7 +254,7 @@ print(json.dumps([known_folder(2 | 0x4000), known_folder(16 | 0x4000)] if sys.ar
             shell = Dispatch("WScript.Shell")
             for link in shortcuts:
                 assert link.is_file() and Path(shell.CreateShortcut(str(link)).TargetPath) == exe
-        for notice in ("OkuuManga-MIT.txt", "IBM-Plex-OFL.txt"):
+        for notice in ("OkuuManga-MIT.txt", "IBM-Plex-OFL.txt", "THIRD-PARTY-NOTICES.txt"):
             assert (folder / "licenses" / notice).is_file(), notice
         library, book = check_workflow(exe, env, source, bundle_id)
         print("Installed per user, opened all four tab labels, imported with the native picker, "
