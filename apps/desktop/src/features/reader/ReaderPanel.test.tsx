@@ -96,7 +96,10 @@ it("approves only the missing books for the selected author", async () => {
   const user = userEvent.setup();
   render(<App />);
   await user.click(screen.getByRole("tab", { name: "My Reader" }));
-  await user.click(await screen.findByRole("button", { name: "Suggestions" }));
+  const suggestions = await screen.findByRole("button", { name: "Suggestions" });
+  // The list stays disabled until the sync panel has loaded.
+  await waitFor(() => expect(suggestions).toBeEnabled());
+  await user.click(suggestions);
   const toggle = await screen.findByRole("button", {
     name: "Author collection suggestions",
   });
@@ -283,6 +286,8 @@ it.each(["Light", "Dark"])(
     );
     expect(await region.findByText("Reading · 37.5%")).toBeVisible();
     const filter = region.getByRole("combobox", { name: "Reading status" });
+    // The list stays disabled until the sync panel has loaded.
+    await waitFor(() => expect(filter).toBeEnabled());
     await user.selectOptions(filter, "Reading");
     expect(
       region.queryByRole("button", { name: "Edit " + second.title }),
