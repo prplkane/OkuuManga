@@ -22,5 +22,7 @@ export default defineConfig({
     environment: "jsdom",
     globals: true,
     setupFiles: "./src/test-setup.ts",
+    // The first test in a file also pays for module loading, which takes several seconds on a hosted runner.
+    testTimeout: 30000,
   },
 });
