@@ -2,6 +2,12 @@
 
 OkuuManga brings manga imports, chapter downloads, volume packing, e-reader conversion and reviewed USB transfers into one desktop app. The built-in converter targets Kobo. The My Reader tab can also browse books on readers that mount as folders.
 
+[![Download for Windows](https://img.shields.io/github/v/release/prplkane/OkuuManga?label=Download%20for%20Windows&style=for-the-badge&color=BA3425)](https://github.com/prplkane/OkuuManga/releases/latest)
+[![Download for macOS](https://img.shields.io/github/v/release/prplkane/OkuuManga?label=Download%20for%20macOS&style=for-the-badge&color=BA3425)](https://github.com/prplkane/OkuuManga/releases/latest)
+
+[![Tests](https://github.com/prplkane/OkuuManga/actions/workflows/tests.yml/badge.svg)](https://github.com/prplkane/OkuuManga/actions/workflows/tests.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue)](LICENSE)
+
 ![The Library tab with four series shown as covers and the details of the selected book](docs/assets/library.png)
 
 - **Library** imports CBZ, ZIP and 7z archives or image folders, packs chapters into volumes and converts them to KEPUB with a side-by-side page preview.
