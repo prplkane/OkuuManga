@@ -34,6 +34,7 @@ pub fn convert_to_kepub(
     let profile = KoboModelProfile::by_id(&options.profile_id)
         .ok_or_else(|| ConvertError::UnknownProfile(options.profile_id.clone()))?;
 
+    reject_input_as_output([input_path], output_path)?;
     let ingested = archive::ingest_source(input_path)?;
     finish_ingested_to_kepub(
         started,
@@ -63,6 +64,10 @@ pub fn convert_chapters_to_kepub(
     if chapters_input.is_empty() {
         return Err(ConvertError::EmptySource(metadata.title.clone()));
     }
+    reject_input_as_output(
+        chapters_input.iter().map(|ch| ch.path.as_path()),
+        output_path,
+    )?;
 
     let mut combined_pages = Vec::new();
     let mut source_chapters = Vec::new();
@@ -92,6 +97,25 @@ pub fn convert_chapters_to_kepub(
         profile,
         options,
     )
+}
+
+/// Refuse an output that names an input, however the path is spelled.
+fn reject_input_as_output<'a>(
+    inputs: impl IntoIterator<Item = &'a Path>,
+    output_path: &Path,
+) -> Result<(), ConvertError> {
+    // Only an existing output can be an input, and only then can it be resolved.
+    let Ok(output) = fs::canonicalize(output_path) else {
+        return Ok(());
+    };
+    for input in inputs {
+        if fs::canonicalize(input).is_ok_and(|input| input == output) {
+            return Err(ConvertError::OutputIsInput(
+                output_path.display().to_string(),
+            ));
+        }
+    }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
