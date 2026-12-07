@@ -19,6 +19,8 @@ Domain decisions live in the Rust crates so that the CLI and the desktop app beh
 
 ## Build and verify
 
+Pull requests and pushes to `main` run Rust formatting, the Rust workspace tests, desktop type checking and desktop tests on Windows and Apple Silicon macOS. Release builds run the Rust and desktop tests on both platforms before packaging.
+
 Install the [Tauri desktop prerequisites](https://v2.tauri.app/start/prerequisites/), Rust, Node.js and pnpm. The release workflow uses Rust 1.98.1, Node 24 and pnpm 10.27.0.
 
 ```sh

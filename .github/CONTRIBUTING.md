@@ -1,6 +1,12 @@
 # Contributing to OkuuManga
 
-Bug reports, reader compatibility notes and pull requests are welcome. For a bug, include the app version, your Windows version, the reader model and firmware, and the steps that led to the problem.
+Bug reports, reader feedback and pull requests are welcome. Choose **Report a problem** under **Settings → About OkuuManga**, or open the [GitHub issue forms](https://github.com/prplkane/OkuuManga/issues/new/choose).
+
+For a bug, include the OkuuManga version, your operating system and version (Windows or macOS), the steps you took, and what you expected and observed. Find the app version in Settings, or give the installer filename or release tag for an older build. If a reader was involved, include its model and firmware if known. The **Reader feedback** form also welcomes compatibility results and notes from a second reading session.
+
+## Trying OkuuManga on a Kobo
+
+On your first visit, import a chapter, convert it, send it to your Kobo and read a few pages. On your next visit, try sending just the next chapter, then reopen the first one. In **Reader feedback**, tell us where you needed help, whether each chapter appeared once and whether the first chapter reopened at your saved place.
 
 ## Set up
 

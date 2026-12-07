@@ -1,6 +1,7 @@
 import {ArtworkSettings} from "./ArtworkSettings";
 import { useEffect, useState } from "react";
 import {
+  getAppVersion,
   listKoboProfiles,
   type ConversionSettings,
   type KepubExtension,
@@ -26,11 +27,15 @@ export function SettingsPanel({
 }) {
   const [profiles, setProfiles] = useState<KoboProfileDto[]>([defaultProfile]);
   const [profileError, setProfileError] = useState("");
+  const [version, setVersion] = useState("…");
   const [theme, setTheme] = useState<ThemeChoice>("system");
   const activeProfile = profiles.find((p) => p.id === settings.profile_id) ?? defaultProfile;
 
   useEffect(() => {
     let active = true;
+    void getAppVersion()
+      .then((installed) => { if (active) setVersion(installed); })
+      .catch(() => { if (active) setVersion("unavailable"); });
     void listKoboProfiles()
       .then((loaded) => {
         if (active && loaded.length) setProfiles(loaded);
@@ -55,29 +60,43 @@ export function SettingsPanel({
     <>
       <h1 className="workspace-heading">Settings</h1>
       <div className="settings-layout">
-        <section className="panel panel-padded" aria-labelledby="heading-appearance">
-          <h2 id="heading-appearance" className="section-heading">Appearance</h2>
-          <fieldset className="theme-group">
-            <legend>Theme</legend>
-            {(
-              [
-                ["system", "System"],
-                ["paper", "Light"],
-                ["night", "Dark"],
-              ] as const
-            ).map(([choice, label]) => (
-              <button
-                key={choice}
-                type="button"
-                className="button"
-                aria-pressed={theme === choice}
-                onClick={() => setTheme(choice)}
-              >
-                {label}
-              </button>
-            ))}
-          </fieldset>
-        </section>
+        <div className="settings-sidebar">
+          <section className="panel panel-padded" aria-labelledby="heading-appearance">
+            <h2 id="heading-appearance" className="section-heading">Appearance</h2>
+            <fieldset className="theme-group">
+              <legend>Theme</legend>
+              {(
+                [
+                  ["system", "System"],
+                  ["paper", "Light"],
+                  ["night", "Dark"],
+                ] as const
+              ).map(([choice, label]) => (
+                <button
+                  key={choice}
+                  type="button"
+                  className="button"
+                  aria-pressed={theme === choice}
+                  onClick={() => setTheme(choice)}
+                >
+                  {label}
+                </button>
+              ))}
+            </fieldset>
+          </section>
+          <section className="panel panel-padded" aria-labelledby="heading-about">
+            <h2 id="heading-about" className="section-heading">About OkuuManga</h2>
+            <p className="section-note">Version {version}</p>
+            <a
+              className="report-link"
+              href="https://github.com/prplkane/OkuuManga/issues/new/choose"
+              target="_blank"
+              rel="noreferrer"
+            >
+              Report a problem
+            </a>
+          </section>
+        </div>
         <section
           className="panel panel-padded panel-emphasis"
           aria-labelledby="heading-conversion"

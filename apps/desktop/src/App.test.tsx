@@ -112,6 +112,7 @@ describe("Library workspace", () => {
   it("supports keyboard theme switching, explicit metadata confirmation, and conversion", async () => {
     const user = userEvent.setup();
     const convert = vi.spyOn(ipc, "convertQueuedItem");
+    vi.spyOn(ipc, "getAppVersion").mockResolvedValue("0.2.1-beta.3");
     render(<App />);
 
     await user.tab();
@@ -128,6 +129,14 @@ describe("Library workspace", () => {
     darkBtn.focus();
     await user.keyboard(" ");
     expect(document.documentElement.dataset.theme).toBe("night");
+
+    const about = within(screen.getByRole("region", { name: "About OkuuManga" }));
+    expect(await about.findByText("Version 0.2.1-beta.3")).toBeVisible();
+    const report = about.getByRole("link", { name: "Report a problem" });
+    await user.tab();
+    expect(report).toHaveFocus();
+    expect(report).toHaveAttribute("href", "https://github.com/prplkane/OkuuManga/issues/new/choose");
+    expect(report).toHaveAttribute("target", "_blank");
 
     await user.selectOptions(screen.getByRole("combobox", { name: "Double-page spreads" }), "keep");
     screen.getByRole("tab", { name: "Settings" }).focus();
