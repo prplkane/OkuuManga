@@ -91,7 +91,7 @@ fn updating_the_book_replaces_its_pages_at_the_same_reader_path() {
     );
     assert!(m.preview(&select(&id)).unwrap().incoming.is_empty());
     let book = m.library.get_source_item(&book.id).unwrap();
-    assert!(!m.library.archive_replaced(&book).unwrap());
+    assert!(!m.library.archive_replaced(&book, Some(&id)).unwrap());
 }
 
 #[test]
@@ -143,10 +143,10 @@ fn a_separate_book_leaves_the_sent_book_unchanged_and_gets_its_own_reader_path()
 #[test]
 fn reimporting_a_replaced_archive_waits_for_the_choice() {
     let f = Fixture::new();
-    let (path, _, _) = sent_then_replaced(&f);
+    let (path, id, _) = sent_then_replaced(&f);
     let m = f.manager();
     let book = archive_at_path(&m.library, &path).unwrap();
-    assert!(m.library.archive_replaced(&book).unwrap());
+    assert!(m.library.archive_replaced(&book, Some(&id)).unwrap());
     let error = register_source(&m.library, &path).unwrap_err();
     assert!(
         matches!(error, LibraryError::ReplacedArchive { ref source_id, .. } if *source_id == book.id)

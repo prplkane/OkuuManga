@@ -136,7 +136,8 @@ fn register(
         .and_then(|s| s.to_str())
         .unwrap_or("archive");
     let info = read_comic_info_from_path(&path).unwrap_or_default();
-    let fingerprint = compute_source_fingerprint(&path)?;
+    // Remembering the size and time lets Library notice a later replacement cheaply.
+    let fingerprint = db.read_fingerprint(&path)?;
     if expected.is_some_and(|expected| expected != fingerprint) {
         return Err(LibraryError::InvalidInput(
             "The source changed after review. Review this item again.".into(),
@@ -265,13 +266,14 @@ pub fn resolve_replaced_archive(
         ReplacedArchiveChoice::UpdateBook => db.transaction(|db| {
             db.adopt_replaced_archive(&source, &current)?;
             let updated = db.get_source_item(&source.id)?;
-            // Credits follow the new pages. Reviewed authors and titles remain the reader's.
+            // Credits follow the new pages when they name anyone. Reviewed credits stay.
             let info = read_comic_info_from_path(&path).unwrap_or_default();
-            let credits = crate::author::import_authors(
-                &info.authors,
-                &[],
-                source.imported_authors.as_deref().unwrap_or_default(),
-            );
+            let previous = source.imported_authors.clone().unwrap_or_default();
+            let credits = if author_names(info.authors.iter().map(String::as_str)).is_empty() {
+                previous
+            } else {
+                crate::author::import_authors(&info.authors, &[], &previous)
+            };
             let title = source_chapter_title(&info, None).or(source.chapter_title.as_deref());
             db.record_source_metadata(&updated, title, &credits)?;
             db.get_source_item(&source.id)

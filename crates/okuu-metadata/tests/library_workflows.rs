@@ -499,22 +499,46 @@ fn library_checks_trust_a_settled_size_and_time_and_conversion_still_reads_every
     assert!(current(&db));
 }
 
-#[test]
-fn a_separate_untagged_replacement_does_not_join_the_previous_book() {
-    use okuu_metadata::library::{ReplacedArchiveChoice, resolve_replaced_archive};
+/// A one-page CBZ without ComicInfo.
+fn untagged(root: &Path, path: &Path, tone: u8) {
     use std::io::Write;
+    let pages = chapter(root, &format!("pages-{tone}"), tone);
+    let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+    zip.start_file("1.bmp", zip::write::SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&fs::read(pages.join("nested/1.bmp")).unwrap())
+        .unwrap();
+    zip.finish().unwrap();
+}
+
+#[test]
+fn updating_from_an_untagged_replacement_keeps_the_download_title_and_credits() {
+    use okuu_metadata::library::{ReplacedArchiveChoice, resolve_replaced_archive};
     let temp = tempfile::tempdir().unwrap();
     let root = temp.path();
     let db = LibraryDb::open(&root.join("library.sqlite")).unwrap();
-    let write = |path: &Path, tone: u8| {
-        let pages = chapter(root, &format!("pages-{tone}"), tone);
-        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
-        zip.start_file("1.bmp", zip::write::SimpleFileOptions::default())
-            .unwrap();
-        zip.write_all(&fs::read(pages.join("nested/1.bmp")).unwrap())
-            .unwrap();
-        zip.finish().unwrap();
-    };
+    let path = root.join("download-41c2.cbz");
+    untagged(root, &path, 70);
+    let authors = vec!["Catalog Artist".to_owned()];
+    let first =
+        register_source_with_metadata(&db, &path, Some("Harbor - Ch. 3"), &authors).unwrap();
+    untagged(root, &path, 160);
+    let updated =
+        resolve_replaced_archive(&db, &first.id, ReplacedArchiveChoice::UpdateBook).unwrap();
+    assert_eq!(updated.id, first.id);
+    assert_ne!(updated.source_fingerprint, first.source_fingerprint);
+    assert_eq!(updated.imported_authors, first.imported_authors);
+    assert_eq!(updated.chapter_title, first.chapter_title);
+    assert_eq!(updated.series_id, first.series_id);
+}
+
+#[test]
+fn a_separate_untagged_replacement_does_not_join_the_previous_book() {
+    use okuu_metadata::library::{ReplacedArchiveChoice, resolve_replaced_archive};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let db = LibraryDb::open(&root.join("library.sqlite")).unwrap();
+    let write = |path: &Path, tone: u8| untagged(root, path, tone);
     let path = root.join("Lantern_c001.cbz");
     let cache = root.join("cache");
     let opts = ConversionOptions::default();

@@ -50,6 +50,7 @@ fn queue_rows(
     let options = settings.options(plan.series.reading_direction);
     let mut rows = Vec::new();
     for volume in &plan.volumes {
+        let volume_id = volumes.get(&volume.volume_key).map(String::as_str);
         let cached = volumes
             .get(&volume.volume_key)
             .map(|id| plan.current_conversion(db, volume, id, &options))
@@ -60,7 +61,12 @@ fn queue_rows(
         };
         for chapter in &volume.chapters {
             let source = &plan.sources[&chapter.id];
-            let replaced = db.archive_replaced(source).map_err(|e| e.to_string())?;
+            // An unreadable archive marks its own row instead of failing the Library.
+            let (replaced, check_error) = match db.archive_replaced(source, volume_id) {
+                Ok(replaced) => (replaced, None),
+                Err(e) => (false, Some(e.to_string())),
+            };
+            let error = check_error.or_else(|| error.clone());
             rows.push(QueuedImportItem {
                 id: source.id.clone(),
                 series_id: plan.series.id.clone(),

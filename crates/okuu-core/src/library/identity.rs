@@ -166,12 +166,24 @@ impl LibraryDb {
     }
 
     /// Check an archive by its size and modified time, reading its bytes only when they changed.
-    pub fn archive_replaced(&self, source: &SourceItemRecord) -> Result<bool, LibraryError> {
+    /// Listing skips an archive the library hasn't read in full or built into `volume_id`, so it
+    /// doesn't read every file. Converting that archive still checks it.
+    pub fn archive_replaced(
+        &self,
+        source: &SourceItemRecord,
+        volume_id: Option<&str>,
+    ) -> Result<bool, LibraryError> {
         let path = Path::new(&source.source_path);
         if source.source_missing || !path.is_file() {
             return Ok(false);
         }
-        self.replaced_archive(source, &self.current_fingerprint(path)?)
+        let known: bool = self.conn.query_row(
+            "SELECT EXISTS(SELECT 1 FROM source_stamps WHERE path=?1)
+                OR EXISTS(SELECT 1 FROM conversion_cache WHERE volume_id=?2)",
+            params![source.source_path, volume_id],
+            |row| row.get(0),
+        )?;
+        Ok(known && self.replaced_archive(source, &self.current_fingerprint(path)?)?)
     }
 
     /// Keep the book and its place on readers, and build it from the archive's new pages.

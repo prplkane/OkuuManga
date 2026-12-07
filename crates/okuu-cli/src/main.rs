@@ -418,6 +418,16 @@ fn cmd_scan_folder(args: &[String]) -> Result<(), String> {
     Ok(())
 }
 
+/// Name the command that settles a replaced archive.
+fn library_error(error: &LibraryError) -> String {
+    match error {
+        LibraryError::ReplacedArchive { .. } => format!(
+            "{error}\n  Run `okuu replaced-archive <archive> --update` or `--separate` with its path."
+        ),
+        other => other.to_string(),
+    }
+}
+
 fn cmd_replaced_archive(args: &[String]) -> Result<(), String> {
     let mut archive = None;
     let mut choice = None;
@@ -499,7 +509,10 @@ fn cmd_pack_series(args: &[String]) -> Result<(), String> {
     for volume in volumes {
         let (report, hit) = plan
             .pack(&db, &volume, &cache_dir, &options)
-            .map_err(|e| e.to_string())?;
+            .map_err(|e| match e {
+                okuu_metadata::library::PackError::Library(e) => library_error(&e),
+                other => other.to_string(),
+            })?;
         if hit {
             println!(
                 "[CACHE HIT] {} -> {} ({} pages)",
