@@ -1,4 +1,4 @@
-# Windows Desktop and Kobo acceptance test
+# Desktop and Kobo acceptance tests
 
 Use the **OkuuManga** pixel-book icon on the Windows Desktop. Create the test archive with `cargo run --locked -p okuu-cli -- hardware-fixture out/sample`. It writes `okuu-clara-bw-test-source.cbz`, which contains two labeled chapters and a double-page spread.
 
@@ -14,6 +14,15 @@ Use **OkuuManga USB Test** as the volume display title and **1** as the volume n
 | 6. Index and read | Safely eject the Kobo through Windows, unplug the cable, let the reader finish importing, then open the test title from **My Books**. | One copy of **OkuuManga USB Test** appears and opens. Reading forward shows **C → 1 → R → L → 2 → 3**. The right half of the spread precedes the left, and both are readable. |
 | 7. Resume reading | Return to the page labeled **2**, leave the book for **My Books**, then reopen it. | The Kobo returns to **2** with the same title and page content. |
 | 8. Reconnect and repeat | Reconnect, tap **Connect**, refresh My Reader, select the same volume and preview again with the same settings. | The app reports that the book is up to date. The preview schedules zero copies and zero removals. The reader keeps one copy and its saved position. |
+
+## Clean installations
+
+| Platform | Check |
+| --- | --- |
+| Apple Silicon Mac | Download the release disk image, copy OkuuManga to Applications and open it. Import and convert the sample. Restart the app, preview and apply the USB transfer, then eject from Finder. Open the book on the Kobo and verify the page sequence and saved reading position described above. |
+| Windows x64 without WebView2 | Start with a clean VM that lacks the WebView2 Runtime and has an internet connection. Run the release installer, verify that it installs the runtime and launches OkuuManga, then convert the sample. Restart and reopen the converted book. |
+
+Record the app version, OS version and result. For the physical reader check, include the Kobo model and firmware.
 
 ## Library selection and transfer review
 

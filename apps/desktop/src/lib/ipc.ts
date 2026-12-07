@@ -1,3 +1,5 @@
+import { version as previewVersion } from "../../package.json";
+
 export type ThemeChoice = "system" | "paper" | "night";
 export type ReadingDirection = "rtl" | "ltr";
 export type SpreadMode = "split" | "rotate" | "rotate_and_split" | "keep";
@@ -170,6 +172,12 @@ export async function invokeDesktop<T>(command: string, args?: Record<string, un
 
 export function isTauriRuntime(): boolean {
   return typeof window !== "undefined" && "__TAURI_INTERNALS__" in window;
+}
+
+export async function getAppVersion(): Promise<string> {
+  if (!isTauriRuntime()) return previewVersion;
+  const { getVersion } = await import("@tauri-apps/api/app");
+  return getVersion();
 }
 
 const PREVIEW_QUEUE: QueuedImportItem[] = [

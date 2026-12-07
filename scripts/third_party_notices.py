@@ -3,16 +3,21 @@
 import json
 from pathlib import Path
 import subprocess
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 DESKTOP = ROOT / "apps" / "desktop"
 TAURI = DESKTOP / "src-tauri"
 RULE = "=" * 80
 
-rust = subprocess.run(
-    ["cargo", "about", "generate", "--locked", "-c", "about.toml", "about.hbs"],
-    cwd=TAURI, check=True, capture_output=True, text=True, encoding="utf-8",
-).stdout.replace("\r\n", "\n")
+with TemporaryDirectory() as scratch:
+    rust_output = Path(scratch) / "rust-notices.txt"
+    subprocess.run(
+        ["cargo", "about", "generate", "--locked", "-c", "about.toml",
+         "--output-file", rust_output, "about.hbs"],
+        cwd=TAURI, check=True,
+    )
+    rust = rust_output.read_text(encoding="utf-8")
 
 listed = subprocess.run("pnpm licenses list --prod --json", cwd=DESKTOP, check=True, shell=True,
                         capture_output=True, text=True, encoding="utf-8").stdout

@@ -73,3 +73,9 @@ On a numbered chapter, **Preview matching chapters** checks other converter cred
 ### Eject
 
 On Windows, choose **Eject reader** when the removable reader is idle. Unplug when **Safe to unplug** appears. If Windows is still using the volume, close the open files and retry.
+
+On macOS, wait for the transfer to finish. In Finder, click the eject icon next to the reader under **Locations**. Unplug once the reader disappears from the sidebar.
+
+## Settings and feedback
+
+**Settings → About OkuuManga** shows the installed version. Choose **Report a problem** to open GitHub in your browser. Use **Bug report** for an unexpected result, or **Reader feedback** to share what worked or where you got stuck. [GitHub issue forms](https://github.com/prplkane/OkuuManga/issues/new/choose)

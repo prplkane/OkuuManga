@@ -32,14 +32,15 @@ Each release also includes a disk image for Apple Silicon Macs, the file ending 
 2. In **Library**, import a CBZ and choose **Convert**.
 3. Connect the reader over USB, open **My Reader** and choose **Refresh readers**.
 4. Select the volume, choose **Preview sync**, review the transfer and choose **Apply reviewed sync**.
-5. Choose **Eject reader** and unplug when **Safe to unplug** appears.
+5. Once the transfer finishes, eject the reader before unplugging it. On Windows, choose **Eject reader** and wait for **Safe to unplug**. On macOS, click the eject icon beside the Kobo under **Locations** in Finder and wait for it to disappear from the sidebar.
 
 ## Documentation
 
 - [User guide](docs/usage.md) covers Library, Discover and My Reader.
 - [Building and testing](docs/development.md) covers the repository layout, checks and release builds.
-- [Acceptance checklist](docs/kobo-acceptance.md) lists the Windows and Kobo checks for a release.
+- [Acceptance checklist](docs/kobo-acceptance.md) lists the Windows, macOS and Kobo checks for a release.
 - [Desktop styles](docs/design.md) describes the palette, tokens and keyboard focus rules.
+- [Report a bug or share reader feedback](https://github.com/prplkane/OkuuManga/issues/new/choose). The same link and your app version are under **Settings → About OkuuManga**.
 
 ## Build from source
 

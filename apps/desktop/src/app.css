@@ -66,6 +66,8 @@
   gap: var(--space-5);
 }
 .discover-layout > *, .settings-layout > * { min-inline-size: 0; }
+.settings-sidebar { display: grid; gap: var(--space-5); }
+.report-link { color: var(--color-text); }
 @media (min-width: 90rem) {
   /* The short side panel stops at a form width; the queue and profile take the extra room. */
   .discover-layout, .settings-layout { grid-template-columns: minmax(20rem, 28rem) minmax(0, 1fr); }

@@ -1,0 +1,36 @@
+name: Bug report
+description: Report something that went wrong in OkuuManga.
+body:
+  - type: input
+    id: version
+    attributes:
+      label: OkuuManga version
+      description: Look under Settings → About OkuuManga. For an older build or a startup problem, give the installer filename or release tag.
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Operating system and version
+      placeholder: Windows 11 24H2 or macOS 15.4 on Apple Silicon
+    validations:
+      required: true
+  - type: input
+    id: reader
+    attributes:
+      label: Reader model and firmware
+      description: Fill this in if the problem involves a reader. The model alone is fine if the firmware is unknown.
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      description: Which actions led to the problem? Use sample titles and omit personal paths, catalog keys, book files and reader backups.
+    validations:
+      required: true
+  - type: textarea
+    id: result
+    attributes:
+      label: Expected and actual result
+      description: What did you expect, and what appeared instead? Include the error message if there was one.
+    validations:
+      required: true

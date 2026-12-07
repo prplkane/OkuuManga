@@ -262,6 +262,7 @@ pub fn run() {
         .manage(readers::Folders::default())
         .manage(preview::PreviewCache::default())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_opener::init())
         .setup(|app| {
             let handle = app.handle();
             app.manage(downloads::Downloads::start(

@@ -1,0 +1,20 @@
+name: Reader feedback
+description: Share how a reading session went or how a device worked with OkuuManga.
+body:
+  - type: textarea
+    id: experience
+    attributes:
+      label: What did you try, and how did it go?
+      description: Tell us what worked or where you got stuck. If you came back for another chapter, tell us how the second visit went.
+    validations:
+      required: true
+  - type: input
+    id: reader
+    attributes:
+      label: Reader model and firmware
+      description: Include the firmware version if you know it.
+  - type: input
+    id: setup
+    attributes:
+      label: App version and operating system
+      description: Include your Windows or macOS version and the app version from Settings → About OkuuManga or the release you installed.
