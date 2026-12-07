@@ -11,10 +11,12 @@ use std::process::ExitCode;
 use image::{DynamicImage, ImageFormat, Rgb, RgbImage};
 use okuu_converter::convert_to_kepub;
 use okuu_core::{
-    BookMetadata, ConversionOptions, KepubExtension, KoboModelProfile, LibraryDb, ReadingDirection,
-    SpreadMode,
+    BookMetadata, ConversionOptions, KepubExtension, KoboModelProfile, LibraryDb, LibraryError,
+    ReadingDirection, SpreadMode,
 };
-use okuu_metadata::library::{LibraryPlan, register_source};
+use okuu_metadata::library::{
+    LibraryPlan, ReplacedArchiveChoice, archive_at_path, register_source, resolve_replaced_archive,
+};
 use zip::write::SimpleFileOptions;
 use zip::{CompressionMethod, ZipWriter};
 
@@ -32,6 +34,7 @@ fn main() -> ExitCode {
         "download" => downloads::run(&args[1..]),
         "convert" => cmd_convert(&args[1..]),
         "scan-folder" => cmd_scan_folder(&args[1..]),
+        "replaced-archive" => cmd_replaced_archive(&args[1..]),
         "pack-series" => cmd_pack_series(&args[1..]),
         "hardware-fixture" => cmd_hardware_fixture(&args[1..]),
         "bench" => cmd_bench(&args[1..]),
@@ -70,6 +73,8 @@ fn print_usage() {
              [--no-crop] [--no-strip-slice]\n\
            okuu convert <input> -o <output> [options]\n\
            okuu scan-folder <folder> [--db <library.sqlite>]\n\
+           okuu replaced-archive <archive> --update | --separate [--db <library.sqlite>]\n\
+             After an archive is replaced by different pages, update its book or import it as another.\n\
            okuu pack-series <series_id> [--profile <id>] [--db <library.sqlite>] [--cache-dir <dir>]\n\
            okuu hardware-fixture [output_dir]\n\
            okuu bench [page_count]\n\
@@ -373,7 +378,17 @@ fn cmd_scan_folder(args: &[String]) -> Result<(), String> {
     let db = LibraryDb::open(&db_path).map_err(|e| e.to_string())?;
     let mut touched_series = Vec::new();
     for path in okuu_metadata::batch::scan_folder(&folder).map_err(|e| e.to_string())? {
-        let source = register_source(&db, &path).map_err(|e| e.to_string())?;
+        let source = match register_source(&db, &path) {
+            Ok(source) => source,
+            Err(e @ LibraryError::ReplacedArchive { .. }) => {
+                eprintln!(
+                    "skipped: {e}\n  Run `okuu replaced-archive \"{}\" --update` or `--separate`.",
+                    path.display()
+                );
+                continue;
+            }
+            Err(e) => return Err(e.to_string()),
+        };
         if !touched_series.contains(&source.series_id) {
             touched_series.push(source.series_id);
         }
@@ -399,6 +414,47 @@ fn cmd_scan_folder(args: &[String]) -> Result<(), String> {
                 vol.chapters.len()
             );
         }
+    }
+    Ok(())
+}
+
+fn cmd_replaced_archive(args: &[String]) -> Result<(), String> {
+    let mut archive = None;
+    let mut choice = None;
+    let mut db_path = PathBuf::from("out/library.sqlite");
+    let mut i = 0usize;
+    while i < args.len() {
+        match args[i].as_str() {
+            "--update" => choice = Some(ReplacedArchiveChoice::UpdateBook),
+            "--separate" => choice = Some(ReplacedArchiveChoice::SeparateBook),
+            "--db" => {
+                i += 1;
+                db_path = PathBuf::from(args.get(i).ok_or("Missing value for --db")?);
+            }
+            flag if flag.starts_with('-') => return Err(format!("Unknown option '{flag}'")),
+            path if archive.is_none() => archive = Some(PathBuf::from(path)),
+            extra => return Err(format!("Unexpected argument '{extra}'")),
+        }
+        i += 1;
+    }
+    let archive = archive.ok_or("Missing <archive> path.")?;
+    let choice = choice.ok_or("Choose --update or --separate.")?;
+    let db = LibraryDb::open(&db_path).map_err(|e| e.to_string())?;
+    let book = archive_at_path(&db, &archive).map_err(|e| e.to_string())?;
+    let source = resolve_replaced_archive(&db, &book.id, choice).map_err(|e| e.to_string())?;
+    let plan = LibraryPlan::load(&db, &source.series_id).map_err(|e| e.to_string())?;
+    let volume = plan
+        .volume_for_source(&source.id)
+        .map_err(|e| e.to_string())?;
+    match choice {
+        ReplacedArchiveChoice::UpdateBook => println!(
+            "Updated '{}' from the new pages. Its next transfer replaces the copy on each reader.",
+            volume.display_title
+        ),
+        ReplacedArchiveChoice::SeparateBook => println!(
+            "Imported '{}' [{}] as a separate book. The previous book is unchanged.",
+            volume.display_title, plan.series.id
+        ),
     }
     Ok(())
 }

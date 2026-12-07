@@ -2,7 +2,8 @@ use std::path::{Path, PathBuf};
 
 use okuu_core::{ConversionReport, KoboModelProfile, LibraryDb, ReadingDirection};
 use okuu_metadata::library::{
-    ConfirmedMatch, ItemEdits, LibraryPlan, confirm_match, register_source, save_edits,
+    ConfirmedMatch, ItemEdits, LibraryPlan, ReplacedArchiveChoice, confirm_match, register_source,
+    resolve_replaced_archive, save_edits,
 };
 use okuu_metadata::{
     MatchProposal, ONLINE_LOOKUP_NOTICE, OnlineMetadataClient, evaluate_match_proposal,
@@ -59,6 +60,7 @@ fn queue_rows(
         };
         for chapter in &volume.chapters {
             let source = &plan.sources[&chapter.id];
+            let replaced = db.archive_replaced(source).map_err(|e| e.to_string())?;
             rows.push(QueuedImportItem {
                 id: source.id.clone(),
                 series_id: plan.series.id.clone(),
@@ -73,7 +75,9 @@ fn queue_rows(
                 reading_direction: plan.series.reading_direction,
                 user_locked: source.user_locked,
                 uncertain_note: chapter.uncertainty_reason.clone(),
-                status: if error.is_some() {
+                status: if replaced {
+                    "replaced"
+                } else if error.is_some() {
                     "error"
                 } else if report.is_some() {
                     "converted"
@@ -84,7 +88,17 @@ fn queue_rows(
                     .as_ref()
                     .map_or_else(|| "—".into(), |r| r.output_pages.to_string()),
                 output_path: report.as_ref().map(|r| r.output_path.clone()),
-                error_message: error.clone(),
+                error_message: if replaced {
+                    Some(
+                        okuu_core::LibraryError::ReplacedArchive {
+                            source_id: source.id.clone(),
+                            name: source.raw_name.clone(),
+                        }
+                        .to_string(),
+                    )
+                } else {
+                    error.clone()
+                },
             });
         }
     }
@@ -151,6 +165,21 @@ async fn list_library_items(
             rows.extend(queue_rows(db, &plan, &settings)?);
         }
         Ok(rows)
+    })
+    .await
+}
+
+/// The reader decides whether a replaced archive updates its book or becomes another book.
+#[tauri::command]
+async fn resolve_replaced_source(
+    app: tauri::AppHandle,
+    item_id: String,
+    choice: ReplacedArchiveChoice,
+) -> Result<(), String> {
+    with_library(app, move |db| {
+        resolve_replaced_archive(db, &item_id, choice)
+            .map(drop)
+            .map_err(|e| e.to_string())
     })
     .await
 }
@@ -318,6 +347,7 @@ pub fn run() {
             get_online_lookup_notice,
             list_library_items,
             register_local_source,
+            resolve_replaced_source,
             lookup_series_metadata_online,
             save_item_preferences,
             confirm_series_match,

@@ -114,12 +114,74 @@ impl LibraryDb {
         id: &str,
         input: &SourceItemInput,
     ) -> Result<(), LibraryError> {
+        self.set_archive_location(id, &input.source_path, &input.source_fingerprint)
+    }
+
+    fn set_archive_location(
+        &self,
+        id: &str,
+        path: &str,
+        fingerprint: &str,
+    ) -> Result<(), LibraryError> {
         self.conn.execute(
             "INSERT INTO source_locations(path,source_id,fingerprint) VALUES(?,?,?)
              ON CONFLICT(path) DO UPDATE SET source_id=excluded.source_id,fingerprint=excluded.fingerprint",
-            params![input.source_path,id,input.source_fingerprint],
+            params![path, id, fingerprint],
         )?;
         Ok(())
+    }
+
+    /// The book whose archive was recorded at this path, unless another book took the path over.
+    pub fn archive_at_path(&self, path: &str) -> Result<Option<SourceItemRecord>, LibraryError> {
+        let id: Option<String> = self
+            .conn
+            .query_row(
+                "SELECT id FROM source_items s WHERE source_path=?1
+             AND id NOT IN (SELECT old_id FROM source_redirects)
+             AND NOT EXISTS(SELECT 1 FROM source_locations l WHERE l.path=?1 AND l.source_id<>s.id)
+             ORDER BY rowid LIMIT 1",
+                [path],
+                |r| r.get(0),
+            )
+            .optional()?;
+        id.map(|id| self.get_source_item(&id)).transpose()
+    }
+
+    /// True when the archive at the source's path holds other bytes than its book was made from.
+    /// Folder sources rebuild the same book when their pages are edited.
+    pub fn replaced_archive(
+        &self,
+        source: &SourceItemRecord,
+        current: &str,
+    ) -> Result<bool, LibraryError> {
+        let path = Path::new(&source.source_path);
+        if source.source_missing || current == source.source_fingerprint || !path.is_file() {
+            return Ok(false);
+        }
+        if !source.source_fingerprint.starts_with("v2:") {
+            // Earlier libraries sampled each archive. A matching sample is the same archive.
+            return Ok(legacy_fingerprint(path)? != source.source_fingerprint);
+        }
+        Ok(true)
+    }
+
+    /// Check an archive by its size and modified time, reading its bytes only when they changed.
+    pub fn archive_replaced(&self, source: &SourceItemRecord) -> Result<bool, LibraryError> {
+        let path = Path::new(&source.source_path);
+        if source.source_missing || !path.is_file() {
+            return Ok(false);
+        }
+        self.replaced_archive(source, &self.current_fingerprint(path)?)
+    }
+
+    /// Keep the book and its place on readers, and build it from the archive's new pages.
+    pub fn adopt_replaced_archive(
+        &self,
+        source: &SourceItemRecord,
+        current: &str,
+    ) -> Result<(), LibraryError> {
+        self.refresh_fingerprint(source, current)?;
+        self.set_archive_location(&source.id, &source.source_path, current)
     }
 
     fn verified_copy(
@@ -155,5 +217,12 @@ impl LibraryDb {
             source.source_missing = false;
         }
         Ok(source)
+    }
+}
+
+pub(super) fn replaced_archive_error(source: &SourceItemRecord) -> LibraryError {
+    LibraryError::ReplacedArchive {
+        source_id: source.id.clone(),
+        name: source.raw_name.clone(),
     }
 }

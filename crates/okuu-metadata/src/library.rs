@@ -11,7 +11,7 @@ use okuu_core::{
     compute_source_fingerprint, fat32_safe_slug,
 };
 use regex::Regex;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use thiserror::Error;
 
 use crate::author::author_names;
@@ -119,6 +119,17 @@ pub(crate) fn register_checked_source(
     download_authors: &[String],
     expected: Option<&str>,
 ) -> Result<SourceItemRecord, LibraryError> {
+    register(db, path, download_title, download_authors, expected, None)
+}
+
+fn register(
+    db: &LibraryDb,
+    path: &Path,
+    download_title: Option<&str>,
+    download_authors: &[String],
+    expected: Option<&str>,
+    separate_from: Option<&SourceItemRecord>,
+) -> Result<SourceItemRecord, LibraryError> {
     let path = std::path::absolute(path)?;
     let name = path
         .file_name()
@@ -183,12 +194,99 @@ pub(crate) fn register_checked_source(
         }
         let series =
             db.ensure_series_by_title(title, info.reading_direction.unwrap_or_default())?;
-        let source = db.upsert_source_item(&series.id, &input)?;
+        let source = if separate_from.is_some() {
+            db.insert_source_item(&series.id, &input)?
+        } else {
+            db.upsert_source_item(&series.id, &input)?
+        };
         if path.is_file() {
             db.record_archive_location(&source.id, &input)?;
         }
-        save_metadata(&source, chapter_title)
+        let source = save_metadata(&source, chapter_title)?;
+        match separate_from {
+            Some(previous) => keep_apart(db, previous, source),
+            None => Ok(source),
+        }
     })
+}
+
+/// A separate book whose details match the previous one goes to the series' next volume number.
+fn keep_apart(
+    db: &LibraryDb,
+    previous: &SourceItemRecord,
+    added: SourceItemRecord,
+) -> Result<SourceItemRecord, LibraryError> {
+    if added.series_id != previous.series_id {
+        return Ok(added);
+    }
+    let plan = LibraryPlan::load(db, &added.series_id)?;
+    if plan.volume_for_source(&previous.id)?.volume_key
+        != plan.volume_for_source(&added.id)?.volume_key
+    {
+        return Ok(added);
+    }
+    let last = plan
+        .volumes
+        .iter()
+        .filter(|v| v.volume_key.starts_with("vol:") || v.volume_key.starts_with("batch:"))
+        .map(|v| v.series_index.floor())
+        .fold(0.0, f64::max);
+    let order = added.detected_chapter.unwrap_or(added.sort_order);
+    db.set_source_assignment(&added.id, &format!("vol:{}", last + 1.0), order, true)?;
+    db.get_source_item(&added.id)
+}
+
+/// What to do with a book whose archive was replaced by different pages at the same path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReplacedArchiveChoice {
+    /// Keep the book, its edits and its place on readers, and build it from the new pages.
+    UpdateBook,
+    /// Keep the previous book as it was converted, and import the archive as another book.
+    SeparateBook,
+}
+
+/// Apply the reader's choice for a replaced archive. Nothing changes until this is called.
+pub fn resolve_replaced_archive(
+    db: &LibraryDb,
+    item_id: &str,
+    choice: ReplacedArchiveChoice,
+) -> Result<SourceItemRecord, LibraryError> {
+    let source = db.get_source_item(item_id)?;
+    let path = PathBuf::from(&source.source_path);
+    let current = db.read_fingerprint(&path)?;
+    if !db.replaced_archive(&source, &current)? {
+        return Err(LibraryError::InvalidInput(format!(
+            "{} still holds the pages of its book.",
+            source.raw_name
+        )));
+    }
+    match choice {
+        ReplacedArchiveChoice::UpdateBook => db.transaction(|db| {
+            db.adopt_replaced_archive(&source, &current)?;
+            let updated = db.get_source_item(&source.id)?;
+            // Credits follow the new pages. Reviewed authors and titles remain the reader's.
+            let info = read_comic_info_from_path(&path).unwrap_or_default();
+            let credits = crate::author::import_authors(
+                &info.authors,
+                &[],
+                source.imported_authors.as_deref().unwrap_or_default(),
+            );
+            let title = source_chapter_title(&info, None).or(source.chapter_title.as_deref());
+            db.record_source_metadata(&updated, title, &credits)?;
+            db.get_source_item(&source.id)
+        }),
+        ReplacedArchiveChoice::SeparateBook => {
+            register(db, &path, None, &[], Some(&current), Some(&source))
+        }
+    }
+}
+
+/// The book recorded for an archive path, for choosing what to do after its archive was replaced.
+pub fn archive_at_path(db: &LibraryDb, path: &Path) -> Result<SourceItemRecord, LibraryError> {
+    let path = std::path::absolute(path)?;
+    db.archive_at_path(&path.to_string_lossy())?
+        .ok_or_else(|| LibraryError::NotFound(format!("book for {}", path.display())))
 }
 
 #[derive(Debug, Deserialize)]
@@ -526,6 +624,13 @@ impl LibraryPlan {
                 }
             };
             if fingerprint != source.source_fingerprint {
+                if db.replaced_archive(source, &fingerprint)? {
+                    return Err(LibraryError::ReplacedArchive {
+                        source_id: source.id.clone(),
+                        name: source.raw_name.clone(),
+                    }
+                    .into());
+                }
                 db.refresh_fingerprint(source, &fingerprint)?;
             }
             observed.push(fingerprint);

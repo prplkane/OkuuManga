@@ -498,3 +498,50 @@ fn library_checks_trust_a_settled_size_and_time_and_conversion_still_reads_every
     stamp(settled - Duration::from_secs(60));
     assert!(current(&db));
 }
+
+#[test]
+fn a_separate_untagged_replacement_does_not_join_the_previous_book() {
+    use okuu_metadata::library::{ReplacedArchiveChoice, resolve_replaced_archive};
+    use std::io::Write;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let db = LibraryDb::open(&root.join("library.sqlite")).unwrap();
+    let write = |path: &Path, tone: u8| {
+        let pages = chapter(root, &format!("pages-{tone}"), tone);
+        let mut zip = zip::ZipWriter::new(fs::File::create(path).unwrap());
+        zip.start_file("1.bmp", zip::write::SimpleFileOptions::default())
+            .unwrap();
+        zip.write_all(&fs::read(pages.join("nested/1.bmp")).unwrap())
+            .unwrap();
+        zip.finish().unwrap();
+    };
+    let path = root.join("Lantern_c001.cbz");
+    let cache = root.join("cache");
+    let opts = ConversionOptions::default();
+    write(&path, 50);
+    let first = register_source(&db, &path).unwrap();
+    let (plan, volumes) = LibraryPlan::reconciled(&db, &first.series_id).unwrap();
+    let (built, _) = plan.pack(&db, &volumes[0], &cache, &opts).unwrap();
+
+    // The replacement has the same name and no ComicInfo, so only its pages tell it apart.
+    write(&path, 200);
+    assert!(plan.pack(&db, &volumes[0], &cache, &opts).is_err());
+    let second =
+        resolve_replaced_archive(&db, &first.id, ReplacedArchiveChoice::SeparateBook).unwrap();
+    assert_eq!(second.series_id, first.series_id);
+    let (plan, after) = LibraryPlan::reconciled(&db, &first.series_id).unwrap();
+    assert_eq!(after.len(), 2);
+    let previous = after.iter().find(|v| v.id == volumes[0].id).unwrap();
+    let separate = after.iter().find(|v| v.id != volumes[0].id).unwrap();
+    assert_eq!(
+        plan.volume_for_source(&first.id).unwrap().volume_key,
+        previous.volume_key
+    );
+    assert_eq!(
+        plan.volume_for_source(&second.id).unwrap().volume_key,
+        separate.volume_key
+    );
+    let (cached, hit) = plan.pack(&db, previous, &cache, &opts).unwrap();
+    assert!(hit && cached.output_path == built.output_path);
+    assert!(!plan.pack(&db, separate, &cache, &opts).unwrap().1);
+}

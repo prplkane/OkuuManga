@@ -28,7 +28,7 @@ export interface QueuedImportItem {
   reading_direction: ReadingDirection;
   user_locked: boolean;
   uncertain_note?: string | null;
-  status: "imported" | "converting" | "converted" | "error";
+  status: "imported" | "converting" | "converted" | "replaced" | "error";
   pages_label: string;
   output_path?: string | null;
   output_summary?: string;
@@ -243,6 +243,15 @@ export async function saveItemPreferences(
     lock_assignment: item.user_locked,
   };
   return invoke<QueuedImportItem[]>("save_item_preferences", { edits, settings });
+}
+
+export type ReplacedArchiveChoice = "update_book" | "separate_book";
+
+/** After an archive is replaced by different pages, update its book or import it as another book. */
+export async function resolveReplacedArchive(itemId: string, choice: ReplacedArchiveChoice): Promise<void> {
+  if (!isTauriRuntime()) return;
+  const { invoke } = await import("@tauri-apps/api/core");
+  await invoke("resolve_replaced_source", { itemId, choice });
 }
 
 export async function listKoboProfiles(): Promise<KoboProfileDto[]> {
