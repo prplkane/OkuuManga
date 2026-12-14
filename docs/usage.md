@@ -14,6 +14,19 @@ Choose **Edit** on a Library chapter to review its export title and creators. A 
 
 Library keeps the acquisition history when Discover receives identical archive bytes through two sources. The packed volume includes those pages once. **Open book** opens the saved KEPUB for the selected reader and conversion settings. Reopening Library restores its page count. Library treats a source as unchanged while its size and modified time match the last full read, and reads every byte again when you convert. Choosing a different model or changing a credit updates which export is ready.
 
+### Replaced archives
+
+If an imported archive is replaced at the same path by a file with different pages, Library marks it **Archive replaced — choose how to keep it**. Library doesn't convert it, and Kobo sync doesn't prepare a transfer until you choose.
+
+- **Update this book** keeps the book's title, series, volume and place on each reader, and builds it from the new pages. Credits come from the new archive unless you entered your own. The next sync replaces the copy on the reader.
+- **Import as separate book** leaves the previous book as it was converted, including any copy on a reader, and adds the archive as a new book. If its details match the previous book, it goes to the series' next volume number.
+
+Edited pages in an imported folder still update that folder's book. From the command line, run `okuu replaced-archive <archive> --update` or `--separate`. `okuu scan-folder` skips a replaced archive until you choose.
+
+### Command-line conversion
+
+`okuu convert` refuses an output that is the input archive, however the path is written. It writes the KEPUB beside the destination and moves it into place when it's complete, so a stopped conversion leaves any earlier export intact.
+
 ### Preview a conversion
 
 Select a book, then choose **Preview conversion** directly below the list or grid. The preview names the source file and compares a source page with the selected reader’s output. On wide windows, **Book details** sits alongside the list and preview. Use the arrows to inspect both sides of a spread and every slice of a long strip. Crop, page contrast, spreads and strip slicing use the same settings for preview, export and Kobo sync.

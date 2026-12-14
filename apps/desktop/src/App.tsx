@@ -20,6 +20,8 @@ import {
   saveItemPreferences,
   lookupSeriesMetadataOnline,
   pickAndRegisterArchive,
+  type ReplacedArchiveChoice,
+  resolveReplacedArchive,
 } from "./lib/ipc";
 
 function mergeLibraryRows(
@@ -292,6 +294,16 @@ export function App() {
       setSaving(false);
     }
   }
+  async function resolveReplaced(item: QueuedImportItem, choice: ReplacedArchiveChoice) {
+    setLibraryError("");
+    try {
+      await resolveReplacedArchive(item.id, choice);
+    } catch (err) {
+      setLibraryError(String(err));
+    }
+    await readLibrary();
+  }
+
   async function convertSelectedVolume(item: QueuedImportItem): Promise<boolean> {
     // Keep the settings selected when the batch began, including for a later queued volume.
     const settings = conversion;
@@ -445,7 +457,7 @@ export function App() {
                   const statusTone =
                     item.status === "error"
                       ? "danger"
-                      : item.status === "converting" || item.uncertain_note
+                      : item.status === "converting" || item.status === "replaced" || item.uncertain_note
                         ? "warning"
                         : "success";
 
@@ -456,6 +468,8 @@ export function App() {
                         ? "Converted — ready for Kobo"
                         : item.status === "error"
                           ? "Failed"
+                          : item.status === "replaced"
+                            ? "Archive replaced — choose how to keep it"
                           : item.uncertain_note
                             ? item.uncertain_note
                             : item.user_locked
@@ -500,7 +514,18 @@ export function App() {
                           >
                             Edit
                           </button>
-                          <button
+                          {item.status === "replaced" ? <>
+                            <button type="button" className="button button--primary"
+                              aria-label={"Update "+item.title+" with the new pages"}
+                              onClick={(e) => { e.stopPropagation(); void resolveReplaced(item, "update_book"); }}>
+                              Update this book
+                            </button>
+                            <button type="button" className="button"
+                              aria-label={"Import "+item.source_label+" as a separate book"}
+                              onClick={(e) => { e.stopPropagation(); void resolveReplaced(item, "separate_book"); }}>
+                              Import as separate book
+                            </button>
+                          </> : <button
                             type="button"
                             className="button button--primary"
                             disabled={item.status === "converting"}
@@ -510,7 +535,7 @@ export function App() {
                             }}
                           >
                             Convert
-                          </button>
+                          </button>}
                           {item.status === "converted" && item.output_path && isTauriRuntime() && (
                             <button type="button" className="button" onClick={(e) => {
                               e.stopPropagation();

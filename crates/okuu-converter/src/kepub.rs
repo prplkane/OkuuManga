@@ -19,7 +19,48 @@ pub fn write_kepub_package(
     chapters: &[ChapterMarker],
     content_sha256_hex: &str,
 ) -> Result<(), ConvertError> {
-    let file = File::create(output_path)?;
+    publish(output_path, |file| {
+        write_package(
+            file,
+            metadata,
+            profile,
+            options,
+            pages,
+            chapters,
+            content_sha256_hex,
+        )
+    })
+}
+
+/// Write beside the destination and rename the finished file into place, so an interrupted
+/// export leaves any previous file at `output_path` as it was.
+fn publish(
+    output_path: &Path,
+    write: impl FnOnce(&mut File) -> Result<(), ConvertError>,
+) -> Result<(), ConvertError> {
+    let parent = match output_path.parent() {
+        Some(dir) if !dir.as_os_str().is_empty() => dir,
+        _ => Path::new("."),
+    };
+    let mut staged = tempfile::Builder::new()
+        .prefix(".okuu-export-")
+        .suffix(".part")
+        .tempfile_in(parent)?;
+    write(staged.as_file_mut())?;
+    staged.as_file().sync_all()?;
+    staged.persist(output_path).map_err(|e| e.error)?;
+    Ok(())
+}
+
+fn write_package(
+    file: &mut File,
+    metadata: &BookMetadata,
+    profile: &KoboModelProfile,
+    options: &ConversionOptions,
+    pages: &[EncodedOutputPage],
+    chapters: &[ChapterMarker],
+    content_sha256_hex: &str,
+) -> Result<(), ConvertError> {
     let mut zip = ZipWriter::new(file);
 
     // OCF requires `mimetype` to be the first entry, stored uncompressed.
@@ -487,5 +528,63 @@ fn format_series_index(val: f64) -> String {
             .trim_end_matches('0')
             .trim_end_matches('.')
             .to_string()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use sha2::Digest;
+    use std::fs;
+    use std::io::Read;
+
+    fn digest(path: &Path) -> String {
+        format!("{:x}", Sha256::digest(fs::read(path).unwrap()))
+    }
+
+    fn readable(path: &Path) -> bool {
+        let mut zip = zip::ZipArchive::new(File::open(path).unwrap()).unwrap();
+        let mut opf = String::new();
+        zip.by_name("OEBPS/content.opf")
+            .unwrap()
+            .read_to_string(&mut opf)
+            .unwrap();
+        opf.contains("Previous export")
+    }
+
+    #[test]
+    fn an_interrupted_replacement_leaves_the_previous_export_readable() {
+        let temp = tempfile::tempdir().unwrap();
+        let pages = temp.path().join("pages");
+        fs::create_dir(&pages).unwrap();
+        image::RgbImage::from_pixel(48, 72, image::Rgb([90; 3]))
+            .save(pages.join("1.png"))
+            .unwrap();
+        let output = temp.path().join("book.kepub.epub");
+        let metadata = BookMetadata::from_title("Previous export");
+        crate::convert_to_kepub(&pages, &output, &metadata, &ConversionOptions::default()).unwrap();
+        let before = digest(&output);
+
+        // Part of a new ZIP is written before the export stops.
+        let new = fs::read(&output).unwrap();
+        let stopped = publish(&output, |file| {
+            file.write_all(&new[..new.len() / 2])?;
+            Err(std::io::Error::new(std::io::ErrorKind::Interrupted, "stopped").into())
+        });
+        assert!(stopped.is_err());
+        assert_eq!(digest(&output), before);
+        assert!(readable(&output));
+        let mut left: Vec<_> = fs::read_dir(temp.path())
+            .unwrap()
+            .map(|e| e.unwrap().file_name())
+            .collect();
+        left.sort();
+        assert_eq!(left, ["book.kepub.epub", "pages"]);
+
+        // A completed export replaces the previous one in a single rename.
+        let renamed = BookMetadata::from_title("Replacement");
+        crate::convert_to_kepub(&pages, &output, &renamed, &ConversionOptions::default()).unwrap();
+        assert_ne!(digest(&output), before);
+        assert!(!readable(&output));
     }
 }

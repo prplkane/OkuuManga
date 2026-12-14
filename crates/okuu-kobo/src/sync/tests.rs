@@ -675,4 +675,5 @@ fn crash_after_publish_recovers_receipt_and_keeps_second_reader_independent() {
     assert_eq!(second.preview(&s).unwrap().incoming.len(), 1);
 }
 
+mod replaced_archive;
 mod transfer_recovery;

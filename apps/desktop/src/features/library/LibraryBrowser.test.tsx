@@ -26,3 +26,26 @@ it("converts a filtered volume once and saves reviewed credits from every member
   expect(save).toHaveBeenCalledWith(expect.objectContaining({id:"chapter-2",author_draft:"Reviewed Artist"}),expect.anything());
   expect(convert).toHaveBeenCalledTimes(1);
 });
+
+it("asks whether a replaced archive updates its book or becomes a separate book", async () => {
+  const [sample] = await ipc.listLibraryItems();
+  const replaced={...sample,id:"lantern",title:"Lantern - Chapter 1",source_label:"Lantern.cbz",status:"replaced" as const,
+    error_message:"Lantern.cbz now holds different pages from the book made from it."};
+  const list=vi.spyOn(ipc,"listLibraryItems").mockResolvedValue([replaced]);
+  const resolve=vi.spyOn(ipc,"resolveReplacedArchive").mockResolvedValue();
+  const convert=vi.spyOn(ipc,"convertQueuedItem");
+  const user=userEvent.setup();
+  render(<App/>);
+  const row=within(await screen.findByRole("table")).getAllByRole("row")[1];
+  expect(within(row).getByText("Archive replaced — choose how to keep it")).toBeVisible();
+  expect(within(row).queryByRole("button",{name:"Convert"})).toBeNull();
+  within(row).getByRole("button",{name:"Update Lantern - Chapter 1 with the new pages"}).focus();
+  await user.keyboard("{Enter}");
+  expect(resolve).toHaveBeenLastCalledWith("lantern","update_book");
+  await user.tab();
+  expect(within(row).getByRole("button",{name:"Import Lantern.cbz as a separate book"})).toHaveFocus();
+  await user.keyboard(" ");
+  expect(resolve).toHaveBeenLastCalledWith("lantern","separate_book");
+  expect(list.mock.calls.length).toBeGreaterThanOrEqual(3);
+  expect(convert).not.toHaveBeenCalled();
+});

@@ -63,9 +63,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                     .status(selection.allow_newer_schema)
                     .map_err(|e| e.to_string())?,
             ),
-            "preview" => {
-                serde_json::to_value(manager.preview(&selection).map_err(|e| e.to_string())?)
-            }
+            "preview" => serde_json::to_value(manager.preview(&selection).map_err(transfer_error)?),
             "apply" => serde_json::to_value(
                 manager
                     .apply(
@@ -75,7 +73,7 @@ pub fn run(args: &[String]) -> Result<(), String> {
                             .ok_or("Supply the reviewed --preview-id.")?,
                         free_first,
                     )
-                    .map_err(|e| e.to_string())?,
+                    .map_err(transfer_error)?,
             ),
             "repair" => serde_json::to_value(
                 manager
@@ -92,4 +90,13 @@ pub fn run(args: &[String]) -> Result<(), String> {
         serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
     );
     Ok(())
+}
+
+fn transfer_error(error: okuu_kobo::Error) -> String {
+    match error {
+        okuu_kobo::Error::Pack(okuu_metadata::library::PackError::Library(e)) => {
+            crate::library_error(&e)
+        }
+        other => other.to_string(),
+    }
 }

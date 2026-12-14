@@ -1,4 +1,5 @@
 mod identity;
+use identity::replaced_archive_error;
 
 use std::fs;
 use std::io::{self, Read, Seek, SeekFrom};
@@ -32,6 +33,11 @@ pub enum LibraryError {
 
     #[error("Library record not found: {0}")]
     NotFound(String),
+
+    #[error(
+        "{name} now holds different pages from the book made from it. Choose whether to update that book or import the archive as a separate book."
+    )]
+    ReplacedArchive { source_id: String, name: String },
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -561,6 +567,13 @@ impl LibraryDb {
             found => found,
         };
         if let Some((id, locked)) = existing {
+            // Different bytes at a recorded archive path need the reader's choice first.
+            let recorded = self.get_source_item(&id)?;
+            if recorded.source_path == input.source_path
+                && self.replaced_archive(&recorded, &input.source_fingerprint)?
+            {
+                return Err(replaced_archive_error(&recorded));
+            }
             if locked {
                 // Refresh only the path and the missing flag. Locked user choices stay as they are.
                 self.conn.execute(
@@ -601,7 +614,15 @@ impl LibraryDb {
             }
             return self.get_source_item(&id);
         }
+        self.insert_source_item(default_series_id, input)
+    }
 
+    /// Add a source as a new book, even when another book was recorded at its path.
+    pub fn insert_source_item(
+        &self,
+        default_series_id: &str,
+        input: &SourceItemInput,
+    ) -> Result<SourceItemRecord, LibraryError> {
         let id = stable_prefixed_id(
             "src",
             &format!("{}:{}", input.source_fingerprint, input.raw_name),

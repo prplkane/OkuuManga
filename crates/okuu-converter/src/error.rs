@@ -11,6 +11,9 @@ pub enum ConvertError {
     #[error("Input path does not exist: {0}")]
     InputNotFound(String),
 
+    #[error("The output {0} is the input itself. Choose another output file.")]
+    OutputIsInput(String),
+
     #[error(
         "RAR/CBR archive '{0}' requires an external extractor; OkuuManga defaults to pure-Rust CBZ/ZIP/7z/folders"
     )]
