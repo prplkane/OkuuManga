@@ -17,9 +17,9 @@ from playwright.sync_api import expect, sync_playwright
 from test_windows_installer import choose_archive, disposable_profile, launch
 
 
-def source(path, title, tone, damaged=False, artwork=False):
+def source(path, title, tone, damaged=False, artwork=False, number=1):
     with ZipFile(path, "w") as cbz:
-        cbz.writestr("ComicInfo.xml", f"<ComicInfo><Series>{title}</Series><Number>1</Number><Writer>Studio {title}</Writer></ComicInfo>")
+        cbz.writestr("ComicInfo.xml", f"<ComicInfo><Series>{title}</Series><Number>{number}</Number><Writer>Studio {title}</Writer></ComicInfo>")
         for name, size in ([("10", (130, 990)), ("2", (320, 150)), ("1", (128, 192))] if artwork else [("1", (100, 150))]):
             w, h = size
             img = Image.new("RGB", size, "white")
@@ -88,6 +88,49 @@ def verify_preview(page, src, db, theme, profile):
         assert [book.read(name) for name in images]==actual
     print(f"{theme} / {profile}: {len(actual)} displayed frames match the exported images byte-for-byte.", flush=True)
     preview.get_by_role("button",name="Close preview").press("Enter")
+
+
+def verify_chapter_edits(page, pid, db, root):
+    paths = [root/"River_c001.cbz", root/"River_c002.cbz"]
+    for number, path in enumerate(paths, 1):
+        source(path, "River", number*70, number=number)
+        page.get_by_role("button", name=re.compile("Import CBZ")).press("Enter")
+        choose_archive(pid, path)
+        expect(page.get_by_role("row").filter(has_text=path.name)).to_be_visible()
+
+    first, second = [page.get_by_role("row").filter(has_text=p.name) for p in paths]
+    # The newest import may appear before the lowest chapter number.
+    select_volume = first.or_(second).get_by_role("checkbox")
+    for theme, series, direction in [("Light", "Stream", "ltr"), ("Dark", "Brook", "rtl")]:
+        configure(page, theme, "clara-bw")
+        second.get_by_role("button", name="Edit", exact=True).press("Enter")
+        page.get_by_label("Series name", exact=True).fill(series)
+        page.get_by_label("Series reading direction").select_option(direction)
+        page.get_by_label("Chapter authors (one per line)").fill("Artist "+theme)
+        if theme == "Light":
+            first.get_by_role("button", name="Convert", exact=True).press("Enter")
+        else:
+            select_volume.press("Space")
+            page.get_by_role("button", name="Convert selected volumes (1)").press("Enter")
+        for row in (first, second):
+            expect(row).to_contain_text("Converted", timeout=30000)
+        output = book_path(db, series)
+        with ZipFile(output) as book:
+            opf = book.read("OEBPS/content.opf").decode()
+            assert f'page-progression-direction="{direction}"' in opf
+            assert series in opf and "Artist "+theme in opf
+            assert len([p for p in book.namelist() if p.startswith("OEBPS/images/")]) == 2
+    before = sha256(output.read_bytes()).digest()
+    shutil.copyfile(paths[0], paths[1])
+    first.get_by_role("button", name="Convert", exact=True).press("Enter")
+    update = second.get_by_role("button", name=re.compile("^Update "))
+    expect(update).to_be_visible()
+    expect(select_volume).to_be_disabled()
+    update.press("Enter")
+    expect(page.get_by_role("alert")).to_contain_text(paths[0].name)
+    expect(second.get_by_role("button", name=re.compile("as a separate book"))).to_be_visible()
+    assert sha256(output.read_bytes()).digest() == before
+    print("Chapter edits persisted through single and batch conversion. Duplicate replacement preserved the export.", flush=True)
 
 
 def verify(binary, root, bundle_id=None):
@@ -167,6 +210,7 @@ def verify(binary, root, bundle_id=None):
                 search.fill("")
                 page.get_by_role("button",name="List",exact=True).press("Enter")
             expect(page.get_by_role("textbox",name="Chapter authors (one per line)")).to_have_value("Studio Ink Study")
+            verify_chapter_edits(page, pid, db, root)
     print("Series covers, search, keyboard layouts and retained chapter credits passed in both themes.",flush=True)
 
 

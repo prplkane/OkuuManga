@@ -1121,3 +1121,55 @@ fn unreadable_page_is_reported_and_retried_before_it_enters_the_library() {
             .all(|r| !r.headers.contains_key("range"))
     );
 }
+
+#[test]
+fn invalid_page_in_valid_zip_is_retryable_at_the_same_url() {
+    let temp = tempdir().unwrap();
+    let db = temp.path().join("library.sqlite");
+    let mut zip = ZipWriter::new(Cursor::new(Vec::new()));
+    zip.start_file("1.bmp", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(&image_bytes(9)).unwrap();
+    zip.start_file("02.png", SimpleFileOptions::default())
+        .unwrap();
+    zip.write_all(b"truncated page").unwrap();
+    let bad = zip.finish().unwrap().into_inner();
+    let good = book(9);
+    let calls = AtomicUsize::new(0);
+    let server = Server::new(move |_, _| {
+        Reply::new(
+            200,
+            if calls.fetch_add(1, Ordering::SeqCst) == 0 {
+                bad.clone()
+            } else {
+                good.clone()
+            },
+        )
+    });
+    let url = format!("{}/test.cbz", server.url);
+    let job = cli(&db, &["add", "archive", &url]);
+    assert!(!output(&db, &["run"]).status.success());
+    let failed = cli(&db, &["list"]);
+    assert_eq!(failed[0]["state"], "failed");
+    assert!(
+        failed[0]["reason"].as_str().unwrap().contains("02.png"),
+        "{}",
+        failed[0]["reason"]
+    );
+    assert!(
+        LibraryDb::open(&db)
+            .unwrap()
+            .list_series()
+            .unwrap()
+            .is_empty()
+    );
+    cli(&db, &["retry", job["id"].as_str().unwrap()]);
+    let done = cli(&db, &["run"]);
+    assert_eq!(done[0]["state"], "complete");
+    assert_eq!(
+        fs::read(done[0]["output_path"].as_str().unwrap()).unwrap(),
+        book(9)
+    );
+    assert_eq!(cli(&db, &["add", "archive", &url])["id"], job["id"]);
+    assert_eq!(cli(&db, &["list"]).as_array().unwrap().len(), 1);
+}

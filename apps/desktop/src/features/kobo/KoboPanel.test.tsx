@@ -199,3 +199,35 @@ it("refreshes the same reader with one status request after discovery", async ()
   await panel.findByLabelText("Next volume");
   expect(reads).toHaveBeenCalledTimes(2);
 });
+
+it.each(["Light", "Dark"])("allows keyboard selection while previously sent books are checked in %s", async theme => {
+  vi.spyOn(readers, "devices").mockResolvedValue([reader]);
+  vi.spyOn(kobo, "status").mockResolvedValueOnce({
+    ...status, pending_verification: ["old"],
+    books: [{ ...status.books[0], state: "Checking file…", percent: null }],
+  }).mockResolvedValue(status);
+  let finish!: () => void;
+  const checking = new Promise<void>(resolve => { finish = resolve; });
+  const verify = vi.spyOn(kobo, "verifyBook").mockReturnValue(checking);
+  const user = userEvent.setup();
+  render(<App />);
+  screen.getByRole("tab", {name: "Library"}).focus();
+  await user.keyboard("{End}");
+  screen.getByRole("button", {name: theme}).focus();
+  await user.keyboard("{Enter}");
+  screen.getByRole("tab", {name: "Settings"}).focus();
+  await user.keyboard("{ArrowLeft}");
+  const panel = within(screen.getByRole("region", { name: "My Reader" }));
+  expect(await panel.findByText(/Checking file/)).toBeVisible();
+  expect(verify).toHaveBeenCalledWith(reader.id, "old");
+  const volume = panel.getByLabelText("Next volume");
+  volume.focus();
+  await user.keyboard(" ");
+  expect(volume).toBeChecked();
+  expect(panel.getByRole("button", {name:"Preview sync"})).toBeEnabled();
+  finish();
+  expect(await panel.findByText(/100% read/)).toBeVisible();
+  expect(volume).toBeChecked();
+  expect(volume).toHaveFocus();
+  expect(verify).toHaveBeenCalledTimes(1);
+});

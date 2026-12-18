@@ -17,6 +17,8 @@ use crate::book::{BookMetadata, ConversionOptions, ConversionReport, ReadingDire
 /// cached KEPUBs are rebuilt automatically without touching user originals.
 pub const CONVERTER_CACHE_VERSION: &str = "okuu-conv-v3";
 
+pub type ChapterVolumes = std::collections::BTreeMap<String, u32>;
+
 #[derive(Debug, Error)]
 pub enum LibraryError {
     #[error("SQLite error: {0}")]
@@ -264,6 +266,15 @@ pub fn compute_cache_key(input: &CacheLookupKey<'_>) -> String {
     format!("{:x}", hasher.finalize())
 }
 
+pub struct SeriesMetadata<'a> {
+    pub title: &'a str,
+    pub authors: &'a [String],
+    pub synopsis: Option<&'a str>,
+    pub reading_direction: Option<ReadingDirection>,
+    pub anilist_id: Option<i64>,
+    pub mangadex_id: Option<&'a str>,
+}
+
 pub struct LibraryDb {
     conn: Connection,
 }
@@ -305,6 +316,14 @@ impl LibraryDb {
                  metadata_confirmed INTEGER NOT NULL DEFAULT 0,
                  chapter_batch_size INTEGER NOT NULL DEFAULT 10,
                  auto_crop INTEGER NOT NULL DEFAULT 1
+             );
+
+             CREATE TABLE IF NOT EXISTS series_volume_maps(
+                 series_id TEXT NOT NULL REFERENCES series(id) ON DELETE CASCADE,
+                 mangadex_id TEXT NOT NULL,
+                 language TEXT NOT NULL,
+                 boundaries TEXT NOT NULL,
+                 PRIMARY KEY(series_id,language)
              );
 
              CREATE TABLE IF NOT EXISTS source_items (
@@ -500,16 +519,49 @@ impl LibraryDb {
         Ok(())
     }
 
+    pub fn store_volume_map(
+        &self,
+        series_id: &str,
+        mangadex_id: &str,
+        language: &str,
+        chapters: &ChapterVolumes,
+    ) -> Result<(), LibraryError> {
+        self.conn.execute("INSERT OR REPLACE INTO series_volume_maps(series_id,mangadex_id,language,boundaries) VALUES(?,?,?,?)",
+            params![series_id,mangadex_id,language,serde_json::to_string(chapters)?])?;
+        Ok(())
+    }
+
+    pub fn volume_maps(
+        &self,
+        series_id: &str,
+    ) -> Result<Vec<(String, ChapterVolumes)>, LibraryError> {
+        let mut q = self.conn.prepare(
+            "SELECT m.language,m.boundaries FROM series_volume_maps m
+            JOIN series s ON s.id=m.series_id AND s.mangadex_id=m.mangadex_id WHERE s.id=?",
+        )?;
+        q.query_map([series_id], |r| {
+            Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?))
+        })?
+        .map(|row| {
+            let (language, json) = row?;
+            Ok((language, serde_json::from_str(&json)?))
+        })
+        .collect()
+    }
+
     pub fn apply_confirmed_metadata(
         &self,
         series_id: &str,
-        title: &str,
-        authors: &[String],
-        synopsis: Option<&str>,
-        reading_direction: Option<ReadingDirection>,
-        anilist_id: Option<i64>,
-        mangadex_id: Option<&str>,
+        metadata: SeriesMetadata<'_>,
     ) -> Result<SeriesRecord, LibraryError> {
+        let SeriesMetadata {
+            title,
+            authors,
+            synopsis,
+            reading_direction,
+            anilist_id,
+            mangadex_id,
+        } = metadata;
         let current = self.get_series(series_id)?;
         let authors_json = serde_json::to_string(authors)?;
         let dir = reading_direction.unwrap_or(current.reading_direction);
@@ -980,24 +1032,52 @@ impl LibraryDb {
         Ok(())
     }
 
+    /// Cache hits used for conversion and transfer must match the published bytes.
     pub fn cached_report(&self, key: &str) -> Result<Option<ConversionReport>, LibraryError> {
-        if self.get_valid_cached_conversion(key)?.is_none() {
+        self.load_report(key, true)
+    }
+
+    /// Browsing can reuse the last check for an unchanged export. Opening it verifies again.
+    pub fn listed_report(&self, key: &str) -> Result<Option<ConversionReport>, LibraryError> {
+        self.load_report(key, false)
+    }
+
+    fn load_report(
+        &self,
+        key: &str,
+        verify: bool,
+    ) -> Result<Option<ConversionReport>, LibraryError> {
+        let Some(record) = self.get_valid_cached_conversion(key)? else {
             return Ok(None);
-        }
-        let json: Option<String> = self
+        };
+        let Some(json): Option<String> = self
             .conn
             .query_row(
                 "SELECT report_json FROM conversion_reports WHERE cache_key=?1",
                 [key],
                 |row| row.get(0),
             )
-            .optional()?;
-        let mut report: Option<ConversionReport> =
-            json.map(|s| serde_json::from_str(&s)).transpose()?;
-        if let Some(hit) = &mut report {
-            hit.elapsed_ms = 0;
+            .optional()?
+        else {
+            return Ok(None);
+        };
+        let mut data: serde_json::Value = serde_json::from_str(&json)?;
+        let modified: Option<SystemTime> = serde_json::from_value(data["modified"].take())?;
+        let mut report: ConversionReport = serde_json::from_value(data)?;
+        if report.output_sha256.is_empty()
+            || report.output_path != record.output_path
+            || report.output_bytes != record.output_bytes
+        {
+            return Ok(None);
         }
-        Ok(report)
+        let check = verify
+            || modified.is_none()
+            || fs::metadata(&report.output_path)?.modified().ok() != modified;
+        if check && !report.verify_output()? {
+            return Ok(None);
+        }
+        report.elapsed_ms = 0;
+        Ok(Some(report))
     }
 
     pub fn cache_report(
@@ -1015,9 +1095,12 @@ impl LibraryDb {
                 report.output_bytes,
                 report.output_pages,
             )?;
+            let mut data = serde_json::to_value(report)?;
+            data["modified"] =
+                serde_json::to_value(fs::metadata(&report.output_path)?.modified().ok())?;
             db.conn.execute(
                 "INSERT OR REPLACE INTO conversion_reports (cache_key, report_json) VALUES (?1,?2)",
-                params![key, serde_json::to_string(report)?],
+                params![key, data.to_string()],
             )?;
             Ok(())
         })
@@ -1074,6 +1157,7 @@ impl LibraryDb {
 
         if let Some(rec) = row {
             if let Ok(meta) = fs::metadata(&rec.output_path)
+                && meta.is_file()
                 && meta.len() == rec.output_bytes
             {
                 return Ok(Some(rec));

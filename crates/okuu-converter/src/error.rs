@@ -14,6 +14,9 @@ pub enum ConvertError {
     #[error("The output {0} is the input itself. Choose another output file.")]
     OutputIsInput(String),
 
+    #[error("The output {0} is inside a source folder. Choose a destination outside that folder.")]
+    OutputInSource(String),
+
     #[error(
         "RAR/CBR archive '{0}' requires an external extractor; OkuuManga defaults to pure-Rust CBZ/ZIP/7z/folders"
     )]

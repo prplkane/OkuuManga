@@ -91,7 +91,11 @@ export function openLibraryOutput(itemId: string, settings: ConversionSettings) 
   return invokeDesktop<string>("open_library_output", { itemId, settings });
 }
 
-export interface ConvertItemRequest extends ConversionSettings {
+export interface ConvertItemRequest extends ConversionSettings, ItemEdits {
+  other_edits?: ItemEdits[];
+}
+
+interface ItemEdits {
   item_id: string;
   title: string;
   authors?: string[];
@@ -120,7 +124,7 @@ export interface ConversionReportDto {
 }
 
 export const ONLINE_LOOKUP_NOTICE =
-  "Looking up metadata online sends the cleaned candidate series title to AniList and MangaDex.";
+  "Looking up metadata online sends the cleaned candidate series title to AniList and MangaDex. Confirming a MangaDex match requests volume boundaries for that series ID and language.";
 
 const FALLBACK_PROFILES: KoboProfileDto[] = [
   {
@@ -235,12 +239,7 @@ export async function confirmSeriesMatch(
   });
 }
 
-export async function saveItemPreferences(
-  item: QueuedImportItem,
-  settings: ConversionSettings = defaultSettings,
-): Promise<QueuedImportItem[] | null> {
-  if (!isTauriRuntime()) return null;
-  const { invoke } = await import("@tauri-apps/api/core");
+export function chapterEdits(item: QueuedImportItem): ItemEdits {
   const edits = {
     item_id: item.id,
     title: item.title_edited ? item.title : "",
@@ -250,7 +249,15 @@ export async function saveItemPreferences(
     reading_direction: item.reading_direction,
     lock_assignment: item.user_locked,
   };
-  return invoke<QueuedImportItem[]>("save_item_preferences", { edits, settings });
+  return edits;
+}
+
+export async function saveItemPreferences(
+  item: QueuedImportItem,
+  settings: ConversionSettings = defaultSettings,
+): Promise<QueuedImportItem[] | null> {
+  if (!isTauriRuntime()) return null;
+  return invokeDesktop<QueuedImportItem[]>("save_item_preferences", { edits: chapterEdits(item), settings });
 }
 
 export type ReplacedArchiveChoice = "update_book" | "separate_book";
@@ -362,7 +369,9 @@ export async function convertQueuedItem(
     };
   }
   const { invoke } = await import("@tauri-apps/api/core");
-  return invoke<ConversionReportDto>("convert_registered_item", { request });
+  const response = await invoke<ConversionReportDto | {replaced_source_id: string; message: string}>("convert_registered_item", { request });
+  if ("replaced_source_id" in response) throw response;
+  return response;
 }
 
 export interface PageComparison {

@@ -157,12 +157,14 @@ fn reimport_preserves_user_locked_assignments_editions_extras_and_relocates_move
             .unwrap();
         db.apply_confirmed_metadata(
             &sid,
-            "Frieren: Beyond Journey's End",
-            &["Yamada Kanehito".to_string(), "Abe Tsukasa".to_string()],
-            Some("Elf mage journey."),
-            Some(ReadingDirection::Rtl),
-            Some(118586),
-            None,
+            okuu_core::library::SeriesMetadata {
+                title: "Frieren: Beyond Journey's End",
+                authors: &["Yamada Kanehito".to_string(), "Abe Tsukasa".to_string()],
+                synopsis: Some("Elf mage journey."),
+                reading_direction: Some(ReadingDirection::Rtl),
+                anilist_id: Some(118586),
+                mangadex_id: None,
+            },
         )
         .unwrap();
         sid

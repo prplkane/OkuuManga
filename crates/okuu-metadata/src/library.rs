@@ -17,7 +17,7 @@ use thiserror::Error;
 use crate::author::author_names;
 use crate::providers::canonical_chapter_key;
 use crate::{
-    ComicInfoMetadata, PackingItem, PlannedVolume, parse_manga_filename, plan_series_volumes,
+    ComicInfoMetadata, PackingItem, PlannedVolume, VolumeBoundaryMap, parse_manga_filename,
     read_comic_info_from_path,
 };
 
@@ -264,6 +264,13 @@ pub fn resolve_replaced_archive(
     }
     match choice {
         ReplacedArchiveChoice::UpdateBook => db.transaction(|db| {
+            if let Some(other) = db.exact_archive(&current)?
+                && other.id != source.id
+            {
+                return Err(LibraryError::InvalidInput(format!(
+                    "These pages already belong to {}. Restore the original archive or choose Import as separate book to use that existing copy.",other.raw_name
+                )));
+            }
             db.adopt_replaced_archive(&source, &current)?;
             let updated = db.get_source_item(&source.id)?;
             // Credits follow the new pages when they name anyone. Reviewed credits stay.
@@ -315,54 +322,74 @@ pub struct ConfirmedMatch {
 
 // Persist the edited assignment and series together. Chapter order is independent of the volume number.
 pub fn save_edits(db: &LibraryDb, edits: &ItemEdits) -> Result<String, LibraryError> {
-    if !edits.series_index.is_finite() || !(0.0..=u32::MAX as f64).contains(&edits.series_index) {
-        return Err(LibraryError::InvalidInput(
-            "Enter a valid volume number.".into(),
-        ));
-    }
+    save_volume_edits(db, edits, &[])
+}
+
+/// Apply the shared settings once and all edited chapters in one transaction.
+/// A changed assignment or invalid sibling must not commit half of a volume edit.
+pub fn save_volume_edits(
+    db: &LibraryDb,
+    primary: &ItemEdits,
+    siblings: &[ItemEdits],
+) -> Result<String, LibraryError> {
     db.transaction(|db| {
-        let source = db.get_source_item(&edits.item_id)?;
-        let plan = LibraryPlan::load(db, &source.series_id)?;
-        let previous = plan.volume_for_source(&source.id)?;
-        if let Some(names) = &edits.authors {
-            let names = author_names(names.iter().map(String::as_str));
-            db.set_source_authors(&source, &names)?;
-        }
-        let key = if previous.series_index == edits.series_index {
-            previous.volume_key.clone()
-        } else {
-            format!("vol:{}", edits.series_index)
-        };
-        if edits.lock_assignment != source.user_locked || key != previous.volume_key {
-            let order = if source.user_locked {
-                source.sort_order
+        let selected = db.get_source_item(&primary.item_id)?;
+        let plan = LibraryPlan::load(db, &selected.series_id)?;
+        let previous = plan.volume_for_source(&selected.id)?;
+        for edits in siblings.iter().chain(std::iter::once(primary)) {
+            if !edits.series_index.is_finite()
+                || !(0.0..=u32::MAX as f64).contains(&edits.series_index)
+            {
+                return Err(LibraryError::InvalidInput(
+                    "Enter a valid volume number.".into(),
+                ));
+            }
+            if !previous.chapters.iter().any(|ch| ch.id == edits.item_id) {
+                return Err(LibraryError::InvalidInput(
+                    "The volume changed. Review its chapters again.".into(),
+                ));
+            }
+            let source = &plan.sources[&edits.item_id];
+            if let Some(names) = &edits.authors {
+                let names = author_names(names.iter().map(String::as_str));
+                db.set_source_authors(source, &names)?;
+            }
+            let key = if previous.series_index == edits.series_index {
+                previous.volume_key.clone()
             } else {
-                source.detected_chapter.unwrap_or(source.sort_order)
+                format!("vol:{}", edits.series_index)
             };
-            db.set_source_assignment(&source.id, &key, order, edits.lock_assignment)?;
-        }
-        let series_name = edits.series.trim();
-        if !series_name.is_empty() && series_name != plan.series.title {
-            db.rename_series(&source.series_id, series_name)?;
-        }
-        if plan.series.reading_direction != edits.reading_direction {
-            db.set_series_reading_direction(&source.series_id, edits.reading_direction)?;
-        }
-        let title = edits.title.trim();
-        if !title.is_empty() && title != previous.display_title {
-            let updated = LibraryPlan::load(db, &source.series_id)?;
-            let target = updated.volume_for_source(&source.id)?;
-            if title != target.display_title {
-                db.set_volume_title(
-                    &source.series_id,
-                    &target.volume_key,
-                    target.series_index,
-                    title,
-                    true,
-                )?;
+            if edits.lock_assignment != source.user_locked || key != previous.volume_key {
+                let order = if source.user_locked {
+                    source.sort_order
+                } else {
+                    source.detected_chapter.unwrap_or(source.sort_order)
+                };
+                db.set_source_assignment(&source.id, &key, order, edits.lock_assignment)?;
+            }
+            let title = edits.title.trim();
+            if !title.is_empty() && title != previous.display_title {
+                let updated = LibraryPlan::load(db, &source.series_id)?;
+                let target = updated.volume_for_source(&source.id)?;
+                if title != target.display_title {
+                    db.set_volume_title(
+                        &source.series_id,
+                        &target.volume_key,
+                        target.series_index,
+                        title,
+                        true,
+                    )?;
+                }
             }
         }
-        Ok(source.series_id)
+        let name = primary.series.trim();
+        if !name.is_empty() && name != plan.series.title {
+            db.rename_series(&selected.series_id, name)?;
+        }
+        if plan.series.reading_direction != primary.reading_direction {
+            db.set_series_reading_direction(&selected.series_id, primary.reading_direction)?;
+        }
+        Ok(selected.series_id)
     })
 }
 
@@ -371,6 +398,18 @@ pub fn confirm_match(
     item_id: &str,
     series_id: &str,
     candidate: &ConfirmedMatch,
+) -> Result<LibraryPlan, LibraryError> {
+    confirm_match_with_map(db, item_id, series_id, candidate, None)
+}
+
+/// Fetch network data before starting this transaction. The stored map works offline
+/// and is scoped to the confirmed series, provider identity and translation language.
+pub fn confirm_match_with_map(
+    db: &LibraryDb,
+    item_id: &str,
+    series_id: &str,
+    candidate: &ConfirmedMatch,
+    boundaries: Option<(&str, &VolumeBoundaryMap)>,
 ) -> Result<LibraryPlan, LibraryError> {
     db.transaction(|db| {
         let source = db.get_source_item(item_id)?;
@@ -398,6 +437,25 @@ pub fn confirm_match(
                 ));
             }
         };
+        db.apply_confirmed_metadata(
+            series_id,
+            okuu_core::library::SeriesMetadata {
+                title: &candidate.display_title,
+                authors: &candidate.authors,
+                synopsis: candidate.synopsis.as_deref(),
+                reading_direction: Some(candidate.suggested_direction),
+                anilist_id: anilist,
+                mangadex_id: mangadex,
+            },
+        )?;
+        if let (Some(id), Some((language, map))) = (mangadex, boundaries) {
+            if language != source.language {
+                return Err(LibraryError::InvalidInput(
+                    "The chapter language changed. Review the match again.".into(),
+                ));
+            }
+            db.store_volume_map(series_id, id, language, &map.chapter_to_volume)?;
+        }
         let plan = LibraryPlan::load(db, series_id)?;
         let volume = plan.volume_for_source(item_id)?;
         let order = if source.user_locked {
@@ -406,15 +464,6 @@ pub fn confirm_match(
             source.detected_chapter.unwrap_or(source.sort_order)
         };
         db.lock_source_item_assignment(item_id, &volume.volume_key, order)?;
-        db.apply_confirmed_metadata(
-            series_id,
-            &candidate.display_title,
-            &candidate.authors,
-            candidate.synopsis.as_deref(),
-            Some(candidate.suggested_direction),
-            anilist,
-            mangadex,
-        )?;
         LibraryPlan::load(db, series_id)
     })
 }
@@ -457,8 +506,20 @@ impl LibraryPlan {
                 user_locked: s.user_locked,
             })
             .collect();
-        let mut volumes =
-            plan_series_volumes(&series.title, series.chapter_batch_size, None, &inputs);
+        let maps: HashMap<_, _> = if series.mangadex_id.is_some() {
+            db.volume_maps(series_id)?
+                .into_iter()
+                .map(|(lang, chapter_to_volume)| (lang, VolumeBoundaryMap { chapter_to_volume }))
+                .collect()
+        } else {
+            HashMap::new()
+        };
+        let mut volumes = crate::packer::plan_with_maps(
+            &series.title,
+            series.chapter_batch_size,
+            &inputs,
+            |lang| maps.get(lang),
+        );
         let sources: HashMap<_, _> = sources.into_iter().map(|s| (s.id.clone(), s)).collect();
         let titles: HashMap<_, _> = db
             .list_packed_volumes(series_id)?
@@ -579,7 +640,7 @@ impl LibraryPlan {
             .map(|ch| self.sources[&ch.id].source_fingerprint.clone())
             .collect();
         let (key, _) = self.conversion_key(plan, id, options, &hashes);
-        let Some(report) = db.cached_report(&key)? else {
+        let Some(report) = db.listed_report(&key)? else {
             return Ok(None);
         };
         for (ch, expected) in plan.chapters.iter().zip(&hashes) {
@@ -655,11 +716,13 @@ impl LibraryPlan {
         }
         // Use the full cache key as a directory name. Publish a complete ZIP atomically, including on retry.
         let directory = cache_dir.join(&key);
+        let slug = fat32_safe_slug(&metadata.title, &key);
+        let filename = format!("{slug}{}", options.extension.suffix());
+        okuu_converter::validate_output_path(&inputs, &directory.join(&filename))?;
         fs::create_dir_all(&directory)?;
         #[cfg(windows)]
         let directory = fs::canonicalize(&directory)?;
-        let slug = fat32_safe_slug(&metadata.title, &key);
-        let output = directory.join(format!("{slug}{}", options.extension.suffix()));
+        let output = directory.join(filename);
         let staging = tempfile::NamedTempFile::new_in(&directory)?.into_temp_path();
         let mut report = convert_chapters_to_kepub(&inputs, &staging, &metadata, options)?;
         for (chapter, expected) in inputs.iter().zip(observed) {

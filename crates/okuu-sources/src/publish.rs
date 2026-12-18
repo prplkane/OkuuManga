@@ -1,6 +1,6 @@
 use super::*;
 use okuu_converter::archive::{
-    MAX_ARCHIVE_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, SUPPORTED_IMAGE_EXTENSIONS,
+    MAX_ARCHIVE_ENTRIES, MAX_ENTRY_BYTES, MAX_TOTAL_BYTES, should_ignore_entry,
 };
 use okuu_converter::pipeline::{MAX_PAGE_HEIGHT, MAX_PAGE_WIDTH};
 use okuu_metadata::library::register_source_with_metadata;
@@ -91,7 +91,7 @@ impl Queue {
             return Err(invalid("Chapter archive contains too many entries."));
         }
         let mut total = 0;
-        let mut pages = 0;
+
         for i in 0..zip.len() {
             let entry = zip.by_index(i)?;
             if entry.is_dir() {
@@ -104,25 +104,18 @@ impl Queue {
             if size > MAX_ENTRY_BYTES || size > MAX_TOTAL_BYTES - total {
                 return Err(invalid("Chapter archive exceeds library limits."));
             }
-            let is_page = entry.name()?.rsplit_once('.').is_some_and(|(_, ext)| {
-                SUPPORTED_IMAGE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
-            });
-            if is_page {
-                if size == 0 {
-                    return Err(invalid("Chapter archive contains an empty page."));
-                }
-                pages += 1;
-            }
-            // Stream to EOF to verify CRC and size without extracting provider paths.
-            if io::copy(&mut entry.take(size + 1), &mut io::sink())? != size {
+            // The converter reads every page to EOF and decodes it below.
+            // Check the remaining entries here, including hidden files with image extensions.
+            if should_ignore_entry(&entry.name()?)
+                && io::copy(&mut entry.take(size + 1), &mut io::sink())? != size
+            {
                 return Err(invalid("Chapter archive has a truncated entry."));
             }
             total += size;
         }
-        if pages == 0 {
-            return Err(invalid("Acquisition is not a supported chapter archive."));
-        }
-        Ok(())
+        okuu_converter::archive::validate_zip_pages(&mut zip)
+            .map(|_| ())
+            .map_err(|err| Error::Invalid(err.to_string()))
     }
 
     pub(super) fn recover_publication(&self, id: &str, work: &Path) -> Result<bool> {

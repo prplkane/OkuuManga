@@ -41,27 +41,16 @@ pub fn ingest_source(path: &Path) -> Result<IngestedSource, ConvertError> {
         ));
     }
 
-    let mut raw_pages = if path.is_dir() {
-        ingest_directory(path)?
-    } else {
-        ingest_archive_file(path)?
-    };
-
-    if raw_pages.is_empty() {
-        return Err(ConvertError::EmptySource(
-            path.to_string_lossy().into_owned(),
-        ));
-    }
-
-    raw_pages.sort_by(|a, b| natural_path_cmp(&a.entry_name, &b.entry_name));
-
-    let source_chapters = infer_subfolder_chapters(&raw_pages);
-
+    let mut raw_pages = Vec::new();
+    visit_pages(path, |page| {
+        raw_pages.push(page);
+        Ok(())
+    })?;
+    let source_chapters =
+        infer_subfolder_chapters(raw_pages.iter().map(|page| page.entry_name.as_str()));
     let mut hasher = Sha256::new();
     for page in &raw_pages {
-        hasher.update(page.entry_name.as_bytes());
-        hasher.update((page.bytes.len() as u64).to_le_bytes());
-        hasher.update(&page.bytes);
+        hash_page(&mut hasher, page);
     }
     let content_sha256_hex = format!("{:x}", hasher.finalize());
 
@@ -72,7 +61,14 @@ pub fn ingest_source(path: &Path) -> Result<IngestedSource, ConvertError> {
     })
 }
 
-fn should_ignore_entry(normalized_path: &str) -> bool {
+pub(crate) fn hash_page(hasher: &mut Sha256, page: &RawSourcePage) {
+    hasher.update(page.entry_name.as_bytes());
+    hasher.update((page.bytes.len() as u64).to_le_bytes());
+    hasher.update(&page.bytes);
+}
+
+/// Entries excluded from page decoding still need their ZIP integrity checked on download.
+pub fn should_ignore_entry(normalized_path: &str) -> bool {
     let parts: Vec<&str> = normalized_path
         .split(['/', '\\'])
         .filter(|s| !s.is_empty())
@@ -140,8 +136,8 @@ fn validate_page_extension_and_nonempty(entry_name: &str, size: u64) -> Result<(
 }
 
 mod selected;
-use selected::{ingest_directory, ingest_zip_archive};
-pub use selected::{source_page, validate_source};
+pub(crate) use selected::visit_pages;
+pub use selected::{source_page, validate_source, validate_zip_pages};
 
 #[derive(Clone, Copy)]
 enum ArchiveFormat {
@@ -172,22 +168,6 @@ fn archive_format(path: &Path) -> Result<ArchiveFormat, ConvertError> {
     Err(ConvertError::UnsupportedArchiveFormat(
         path.display().to_string(),
     ))
-}
-
-fn ingest_archive_file(path: &Path) -> Result<Vec<RawSourcePage>, ConvertError> {
-    match archive_format(path)? {
-        ArchiveFormat::Zip => ingest_zip_archive(path),
-        ArchiveFormat::SevenZip => ingest_7z_archive(path),
-    }
-}
-
-fn ingest_7z_archive(path: &Path) -> Result<Vec<RawSourcePage>, ConvertError> {
-    let mut pages = Vec::new();
-    visit_7z_pages(path, |page| {
-        pages.push(page);
-        Ok(())
-    })?;
-    Ok(pages)
 }
 
 fn visit_7z_pages(
@@ -265,12 +245,13 @@ fn visit_7z_pages(
 
 /// When pages live inside distinct subdirectories (e.g., `Chapter 01/001.jpg`, `Chapter 02/001.jpg`),
 /// infer chapter TOC entries automatically. If every page shares a single wrapper directory, returns empty.
-fn infer_subfolder_chapters(pages: &[RawSourcePage]) -> Vec<(String, usize)> {
+pub(crate) fn infer_subfolder_chapters<'a>(
+    pages: impl Iterator<Item = &'a str>,
+) -> Vec<(String, usize)> {
     let mut chapters: Vec<(String, usize)> = Vec::new();
 
-    for (idx, page) in pages.iter().enumerate() {
+    for (idx, page) in pages.enumerate() {
         let parent = page
-            .entry_name
             .rsplit_once('/')
             .map(|(dir, _)| {
                 dir.rsplit_once('/')

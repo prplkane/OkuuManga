@@ -65,6 +65,8 @@ pub struct Status {
     pub available_bytes: u64,
     pub library: Vec<CatalogVolume>,
     pub books: Vec<BookStatus>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub pending_verification: Vec<String>,
     pub recoverable: Vec<Change>,
 }
 
@@ -239,6 +241,9 @@ impl Manager {
           series_id TEXT NOT NULL, members TEXT NOT NULL, assigned INTEGER NOT NULL DEFAULT 0,
           title TEXT NOT NULL, digest TEXT, pending TEXT, source TEXT, stage TEXT NOT NULL,
           PRIMARY KEY(device,volume_id), UNIQUE(device,path));
+          CREATE TABLE IF NOT EXISTS kobo_file_checks(
+          device TEXT NOT NULL,path TEXT NOT NULL,stamp TEXT NOT NULL,digest TEXT NOT NULL,
+          PRIMARY KEY(device,path));
           CREATE TABLE IF NOT EXISTS kobo_recovery(device TEXT NOT NULL,volume_id TEXT NOT NULL,
           digest TEXT NOT NULL,bytes INTEGER NOT NULL,PRIMARY KEY(device,volume_id));
           CREATE TABLE IF NOT EXISTS kobo_recovery_inputs(device TEXT NOT NULL,volume_id TEXT NOT NULL,digest TEXT,
@@ -321,26 +326,43 @@ impl Manager {
     }
 
     fn acknowledge(&self, id: &str, hash: &str) -> Result<()> {
-        self.unpin(&self.by_id(id)?)?;
+        let receipt = self.by_id(id)?;
+        self.forget_check(&receipt.path)?;
+        self.unpin(&receipt)?;
         self.ledger.execute("UPDATE kobo_receipts SET assigned=1,digest=?3,pending=NULL,source=NULL WHERE device=?1 AND volume_id=?2",
             params![self.device.info.id,id,hash])?;
         Ok(())
     }
 
     pub fn status(&self, allow_newer: bool) -> Result<Status> {
+        self.read_status(allow_newer, true)
+    }
+
+    /// Return the catalog without hashing every previously sent book on the calling thread.
+    pub fn browse_status(&self, allow_newer: bool) -> Result<Status> {
+        self.read_status(allow_newer, false)
+    }
+
+    fn read_status(&self, allow_newer: bool, verify: bool) -> Result<Status> {
+        use inventory::FileCheck;
         self.recognize_published()?;
         self.finalize_exchange()?;
         let index = Index::open(&self.device, allow_newer)?;
         let library = self.catalog()?;
         let mut books = Vec::new();
         let mut verified = BTreeSet::new();
+        let mut pending_verification = Vec::new();
         for r in self.receipts()? {
             if r.digest.is_none() && r.pending.is_none() {
                 continue;
             }
-            let path = self.device.book_path(&r.path, false)?;
-            let hash = existing_digest(&path)?.map(|v| v.0);
-            if let Some(digest) = hash.as_ref().filter(|h| Some(*h) == r.digest.as_ref()) {
+            let check = self.status_check(&r, verify)?;
+            if matches!(check, FileCheck::Pending) {
+                pending_verification.push(r.volume_id.clone());
+            }
+            if let FileCheck::Checked(digest) = &check
+                && Some(digest) == r.digest.as_ref()
+            {
                 self.recover_inventory(&r, digest)?;
                 verified.insert(digest.clone());
             }
@@ -348,11 +370,16 @@ impl Manager {
             let mut title = r.title;
             let state = if r.volume_id.starts_with("unmatched:") {
                 "Chapter assignment changed — cleanup paused"
-            } else if hash.is_none() && r.pending.is_some() {
-                "Transfer interrupted"
-            } else if hash.is_none() {
-                "Missing"
-            } else if hash != r.digest {
+            } else if matches!(check, FileCheck::Pending) {
+                "Checking file…"
+            } else if matches!(check, FileCheck::Missing) {
+                if r.pending.is_some() {
+                    "Transfer interrupted"
+                } else {
+                    "Missing"
+                }
+            } else if matches!(check, FileCheck::Checked(ref hash) if Some(hash) != r.digest.as_ref())
+            {
                 "File changed outside OkuuManga"
             } else if r.pending.is_some() {
                 "Update interrupted"
@@ -388,6 +415,7 @@ impl Manager {
             database: index.info,
             library,
             books,
+            pending_verification,
             recoverable,
         })
     }
@@ -458,7 +486,8 @@ impl Manager {
                     };
                     let (report, _) = plan.pack(&self.library, &v, &self.cache, &options)?;
                     let source = local_path(Path::new(&report.output_path), &self.device)?;
-                    let (digest, bytes) = fingerprint(&source)?;
+                    // pack verifies cache hits. Pinning and staging recheck the same digest.
+                    let (digest, bytes) = (report.output_sha256, report.output_bytes);
                     self.remember_sources(&plan, &v.volume_key, &digest)?;
                     if bytes == 0 || bytes > u32::MAX as u64 {
                         return fail("The volume exceeds the FAT32 file limit or is empty.");
@@ -469,6 +498,7 @@ impl Manager {
                         .as_ref()
                         .is_some_and(|(hash, _)| r.digest.as_ref() != Some(hash))
                     {
+                        self.forget_check(&r.path)?;
                         return fail(format!("An unowned or modified file occupies {}.", r.path));
                     }
                     if r.pending.as_ref().is_some_and(|pending| pending != &digest) {
@@ -795,6 +825,7 @@ impl Manager {
             return fail("A finished book changed since preview. Refresh before removing it.");
         }
         self.device.verify()?;
+        self.forget_check(&r.path)?;
         fs::remove_file(&path)?;
         sync_directory(path.parent().unwrap())?;
         self.ledger.execute(

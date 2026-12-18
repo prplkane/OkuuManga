@@ -569,3 +569,114 @@ fn a_separate_untagged_replacement_does_not_join_the_previous_book() {
     assert!(hit && cached.output_path == built.output_path);
     assert!(!plan.pack(&db, separate, &cache, &opts).unwrap().1);
 }
+
+#[test]
+fn shared_series_settings_and_other_chapter_edits_commit_once_or_roll_back() {
+    use okuu_metadata::library::save_volume_edits;
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("library.sqlite");
+    let db = LibraryDb::open(&path).unwrap();
+    let a = register_source(&db, &chapter(temp.path(), "River_c001", 45)).unwrap();
+    let b = register_source(&db, &chapter(temp.path(), "River_c002", 75)).unwrap();
+    let edit = |id: &str, series: &str, dir| ItemEdits {
+        item_id: id.into(),
+        title: String::new(),
+        series: series.into(),
+        series_index: 1.0,
+        reading_direction: dir,
+        lock_assignment: false,
+        authors: Some(vec!["Edited".into()]),
+    };
+    let mut primary = edit(&a.id, "Stream", ReadingDirection::Ltr);
+    let other = edit(&b.id, "River", ReadingDirection::Rtl);
+    primary.series_index = -1.0;
+    assert!(save_volume_edits(&db, &primary, std::slice::from_ref(&other)).is_err());
+    assert_eq!(db.get_source_item(&b.id).unwrap(), b);
+    primary.series_index = 1.0;
+    save_volume_edits(&db, &primary, &[other]).unwrap();
+    drop(db);
+    let db = LibraryDb::open(&path).unwrap();
+    let plan = LibraryPlan::load(&db, &a.series_id).unwrap();
+    assert_eq!(plan.series.title, "Stream");
+    assert_eq!(plan.series.reading_direction, ReadingDirection::Ltr);
+    assert_eq!(plan.sources[&b.id].authors(&plan.series), ["Edited"]);
+}
+
+#[test]
+fn confirmed_mangadex_boundaries_survive_restart_and_respect_language_and_locks() {
+    use okuu_metadata::{library::confirm_match_with_map, parse_mangadex_aggregate_json};
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let path = root.join("library.sqlite");
+    let db = LibraryDb::open(&path).unwrap();
+    let item = register_source(&db, &chapter(root, "River_c009", 90)).unwrap();
+    let locked = register_source(&db, &chapter(root, "River_c010", 100)).unwrap();
+    db.lock_source_item_assignment(&locked.id, "vol:7", 10.0)
+        .unwrap();
+    let map =
+        parse_mangadex_aggregate_json(r#"{"volumes":{"3":{"chapters":{"9":{},"10":{},"11":{}}}}}"#)
+            .unwrap();
+    let candidate = ConfirmedMatch {
+        provider: "mangadex".into(),
+        external_id: "recorded".into(),
+        display_title: "River".into(),
+        authors: vec![],
+        synopsis: None,
+        suggested_direction: ReadingDirection::Rtl,
+    };
+    let plan = confirm_match_with_map(
+        &db,
+        &item.id,
+        &item.series_id,
+        &candidate,
+        Some(("en", &map)),
+    )
+    .unwrap();
+    assert_eq!(
+        plan.volume_for_source(&item.id).unwrap().volume_key,
+        "vol:3"
+    );
+    drop(db);
+    let db = LibraryDb::open(&path).unwrap();
+    let next = register_source(&db, &chapter(root, "River_c011", 115)).unwrap();
+    let other = register_source(&db, &chapter(root, "River_c011 [fr]", 125)).unwrap();
+    let plan = LibraryPlan::load(&db, &item.series_id).unwrap();
+    let volume = plan.volume_for_source(&next.id).unwrap();
+    assert_eq!(volume.volume_key, "vol:3");
+    assert_eq!(
+        volume
+            .chapters
+            .iter()
+            .map(|ch| ch.number.unwrap())
+            .collect::<Vec<_>>(),
+        [9.0, 11.0]
+    );
+    assert_eq!(
+        plan.volume_for_source(&other.id).unwrap().volume_key,
+        "batch:2"
+    );
+    assert_eq!(
+        plan.volume_for_source(&locked.id).unwrap().volume_key,
+        "vol:7"
+    );
+}
+
+#[test]
+fn a_cache_inside_the_book_is_rejected_before_staging() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let db = LibraryDb::open(&root.join("library.sqlite")).unwrap();
+    let folder = chapter(root, "Ocean_c001", 42);
+    let source = register_source(&db, &folder).unwrap();
+    let (plan, volumes) = LibraryPlan::reconciled(&db, &source.series_id).unwrap();
+    let cache = folder.join("nested/cache");
+    let error = plan
+        .pack(&db, &volumes[0], &cache, &ConversionOptions::default())
+        .unwrap_err();
+    assert!(error.to_string().contains("inside a source folder"));
+    assert!(!cache.exists());
+    assert_eq!(
+        compute_source_fingerprint(&folder).unwrap(),
+        source.source_fingerprint
+    );
+}

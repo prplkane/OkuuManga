@@ -1,4 +1,7 @@
+use std::collections::VecDeque;
 use std::io::Cursor;
+use std::path::Path;
+use std::sync::mpsc::{self, Receiver};
 use std::sync::{Condvar, Mutex};
 
 use fast_image_resize::images::Image as FirImage;
@@ -6,15 +9,17 @@ use fast_image_resize::{FilterType, PixelType, ResizeAlg, ResizeOptions, Resizer
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
 use image::{
-    ColorType, DynamicImage, GenericImageView, GrayImage, ImageEncoder, ImageReader, RgbImage,
+    ColorType, DynamicImage, GenericImageView, GrayImage, ImageDecoder, ImageEncoder, ImageReader,
+    RgbImage,
 };
 use okuu_core::{
     ColorMode, ConversionOptions, KoboModelProfile, PageImageFormat, ReadingDirection, SpreadMode,
 };
 use rayon::prelude::*;
 
-use crate::archive::RawSourcePage;
+use crate::archive::{self, RawSourcePage};
 use crate::error::ConvertError;
+use sha2::{Digest, Sha256};
 
 pub const MAX_PAGE_WIDTH: u32 = 20_000;
 pub const MAX_PAGE_HEIGHT: u32 = 120_000;
@@ -53,10 +58,16 @@ pub struct ProcessedPages {
     pub strips_sliced: usize,
 }
 
-struct PerSourceResult {
-    outputs: Vec<EncodedOutputPage>,
-    was_spread: bool,
-    was_sliced_strip: bool,
+pub(crate) struct PerSourceResult {
+    pub outputs: Vec<EncodedOutputPage>,
+    pub was_spread: bool,
+    pub was_sliced_strip: bool,
+}
+
+struct PendingPage {
+    name: String,
+    bytes: usize,
+    result: Receiver<Result<PerSourceResult, ConvertError>>,
 }
 
 /// Bounds concurrent decoded RGBA/RGB pixel allocations across Rayon worker threads.
@@ -102,6 +113,69 @@ impl Drop for BudgetPermit<'_> {
     }
 }
 
+/// Keep a bounded window of independent jobs. The writer waits only for the
+/// next page in reading order, without waiting for the slowest page of a batch.
+pub(crate) fn process_source(
+    path: &Path,
+    profile: &KoboModelProfile,
+    options: &ConversionOptions,
+    mut cover: bool,
+    mut write: impl FnMut(String, PerSourceResult) -> Result<(), ConvertError>,
+) -> Result<String, ConvertError> {
+    let semaphore = &ByteBudgetSemaphore::new(options.memory_budget_bytes);
+    let gamma = &build_gamma_lut(options.gamma);
+    let mut hash = Sha256::new();
+    let limit = (options.memory_budget_bytes / 4).clamp(1, 48 * 1024 * 1024);
+    // If called from Rayon itself, don't block its workers waiting for other workers.
+    let parallel = rayon::current_thread_index().is_none() && rayon::current_num_threads() > 1;
+    let mut finish = |page: PendingPage| -> Result<usize, ConvertError> {
+        let result = page
+            .result
+            .recv()
+            .map_err(|_| ConvertError::ImageProcessing {
+                entry_name: page.name.clone(),
+                reason: "Page processing stopped.".into(),
+            })??;
+        write(page.name, result)?;
+        Ok(page.bytes)
+    };
+    rayon::in_place_scope_fifo(|scope| -> Result<(), ConvertError> {
+        let mut pending = VecDeque::new();
+        let mut bytes = 0;
+        archive::visit_pages(path, |raw| {
+            let size = raw.bytes.len();
+            while !pending.is_empty() && (pending.len() >= 40 || bytes + size > limit) {
+                bytes -= finish(pending.pop_front().unwrap())?;
+            }
+            archive::hash_page(&mut hash, &raw);
+            let first = std::mem::take(&mut cover);
+            let (tx, result) = mpsc::sync_channel(1);
+            pending.push_back(PendingPage {
+                name: raw.entry_name.clone(),
+                bytes: size,
+                result,
+            });
+            bytes += size;
+            let work = move || {
+                let page = process_single_source(&raw, profile, options, semaphore, gamma, first);
+                let _ = tx.send(page);
+            };
+            if parallel {
+                scope.spawn_fifo(move |_| work());
+            } else {
+                work();
+                bytes -= finish(pending.pop_front().unwrap())?;
+            }
+            Ok(())
+        })?;
+        for page in pending {
+            finish(page)?;
+        }
+        Ok(())
+    })?;
+    Ok(format!("{:x}", hash.finalize()))
+}
+
 pub fn process_pages(
     raw_pages: &[RawSourcePage],
     profile: &KoboModelProfile,
@@ -112,7 +186,10 @@ pub fn process_pages(
 
     let per_source: Result<Vec<PerSourceResult>, ConvertError> = raw_pages
         .par_iter()
-        .map(|raw| process_single_source(raw, profile, options, &semaphore, &gamma_lut))
+        .enumerate()
+        .map(|(i, raw)| {
+            process_single_source(raw, profile, options, &semaphore, &gamma_lut, i == 0)
+        })
         .collect();
 
     let per_source = per_source?;
@@ -123,7 +200,7 @@ pub fn process_pages(
     let mut spreads_processed = 0usize;
     let mut strips_sliced = 0usize;
 
-    for (src_idx, item) in per_source.into_iter().enumerate() {
+    for item in per_source {
         first_output_page_for_source.push(pages.len());
         if item.was_spread {
             spreads_processed += 1;
@@ -131,12 +208,7 @@ pub fn process_pages(
         if item.was_sliced_strip {
             strips_sliced += 1;
         }
-        for (sub_idx, mut page) in item.outputs.into_iter().enumerate() {
-            // Per Kobo `epub-spec`, the first spine item (cover) must be centered on its own spread
-            // so facing-page sequences are never shifted off-by-one.
-            if src_idx == 0 && sub_idx == 0 && page.spread_hint == PageSpreadHint::Auto {
-                page.spread_hint = PageSpreadHint::Center;
-            }
+        for page in item.outputs {
             if page.is_color {
                 color_pages_preserved += 1;
             }
@@ -153,22 +225,20 @@ pub fn process_pages(
     })
 }
 
-pub fn page_dimensions(raw: &RawSourcePage) -> Result<(u32, u32), ConvertError> {
-    let header_reader = ImageReader::new(Cursor::new(&raw.bytes))
+fn page_error(raw: &RawSourcePage, e: impl std::fmt::Display) -> ConvertError {
+    ConvertError::CorruptOrUnsupportedPage {
+        entry_name: raw.entry_name.clone(),
+        reason: e.to_string(),
+    }
+}
+
+fn page_decoder(raw: &RawSourcePage) -> Result<impl ImageDecoder + '_, ConvertError> {
+    let decoder = ImageReader::new(Cursor::new(&raw.bytes))
         .with_guessed_format()
-        .map_err(|e| ConvertError::CorruptOrUnsupportedPage {
-            entry_name: raw.entry_name.clone(),
-            reason: e.to_string(),
-        })?;
-
-    let (w, h) =
-        header_reader
-            .into_dimensions()
-            .map_err(|e| ConvertError::CorruptOrUnsupportedPage {
-                entry_name: raw.entry_name.clone(),
-                reason: e.to_string(),
-            })?;
-
+        .map_err(|e| page_error(raw, e))?
+        .into_decoder()
+        .map_err(|e| page_error(raw, e))?;
+    let (w, h) = decoder.dimensions();
     if w == 0 || h == 0 || w > MAX_PAGE_WIDTH || h > MAX_PAGE_HEIGHT {
         return Err(ConvertError::ArchiveSafetyLimit(format!(
             "page '{}' dimensions {}x{} exceed safety limits ({}x{})",
@@ -176,21 +246,28 @@ pub fn page_dimensions(raw: &RawSourcePage) -> Result<(u32, u32), ConvertError> 
         )));
     }
 
-    Ok((w, h))
+    Ok(decoder)
+}
+
+pub fn page_dimensions(raw: &RawSourcePage) -> Result<(u32, u32), ConvertError> {
+    Ok(page_decoder(raw)?.dimensions())
+}
+
+fn decode(
+    raw: &RawSourcePage,
+    mut decoder: impl ImageDecoder,
+) -> Result<DynamicImage, ConvertError> {
+    // Keep the image reader's allocation limits when reusing its parsed header.
+    let mut limits = image::Limits::default();
+    limits
+        .reserve(decoder.total_bytes())
+        .map_err(|e| page_error(raw, e))?;
+    decoder.set_limits(limits).map_err(|e| page_error(raw, e))?;
+    DynamicImage::from_decoder(decoder).map_err(|e| page_error(raw, e))
 }
 
 pub(super) fn decode_page(raw: &RawSourcePage) -> Result<DynamicImage, ConvertError> {
-    ImageReader::new(Cursor::new(&raw.bytes))
-        .with_guessed_format()
-        .map_err(|e| ConvertError::CorruptOrUnsupportedPage {
-            entry_name: raw.entry_name.clone(),
-            reason: e.to_string(),
-        })?
-        .decode()
-        .map_err(|e| ConvertError::CorruptOrUnsupportedPage {
-            entry_name: raw.entry_name.clone(),
-            reason: e.to_string(),
-        })
+    decode(raw, page_decoder(raw)?)
 }
 
 fn process_single_source(
@@ -199,19 +276,34 @@ fn process_single_source(
     options: &ConversionOptions,
     semaphore: &ByteBudgetSemaphore,
     gamma_lut: &[u8; 256],
+    cover: bool,
 ) -> Result<PerSourceResult, ConvertError> {
-    let (w, h) = page_dimensions(raw)?;
-
-    let estimated_bytes = (w as usize)
-        .saturating_mul(h as usize)
-        .saturating_mul(4)
-        .saturating_add(raw.bytes.len());
-    let _permit = semaphore.acquire(estimated_bytes);
-
-    let decoded = decode_page(raw)?;
+    let decoder = page_decoder(raw)?;
+    let (w, h) = decoder.dimensions();
+    let pixels = (w as usize).saturating_mul(h as usize);
+    let decoded_size = usize::try_from(decoder.total_bytes()).unwrap_or(usize::MAX);
+    let viewport = profile.width_px as usize * profile.height_px as usize;
+    // Monochrome processing releases the decoded color buffer before cropping or slicing.
+    // Color spreads can retain a rotation and both halves alongside the original.
+    let working_set = if profile.color_mode == ColorMode::Kaleido3Color {
+        decoded_size.saturating_mul(3).saturating_add(viewport * 6)
+    } else {
+        let decode = decoded_size.saturating_add(pixels);
+        let render = pixels.saturating_mul(2).saturating_add(viewport * 3);
+        decode.max(render)
+    };
+    let _permit = semaphore.acquire(working_set.saturating_add(raw.bytes.len()));
+    let decoded = decode(raw, decoder)?;
 
     let keep_color = profile.color_mode == ColorMode::Kaleido3Color
         && is_meaningfully_color(&decoded, options.chroma_threshold);
+
+    // Convert only once. Margin detection and rendering can use the same grayscale pixels.
+    let decoded = if keep_color {
+        decoded
+    } else {
+        DynamicImage::ImageLuma8(decoded.into_luma8())
+    };
 
     // Slice extreme vertical strips (`height / width > 3.0`) along horizontal gutters first.
     let mut logical_frames: Vec<(DynamicImage, PageSpreadHint)> = Vec::new();
@@ -237,13 +329,13 @@ fn process_single_source(
     let mut outputs = Vec::with_capacity(logical_frames.len());
     for (frame, spread_hint) in logical_frames {
         let cropped = if options.auto_crop && options.max_crop_ratio > 0.0 {
-            auto_crop_guarded(&frame, options.max_crop_ratio)
+            cropped_frame(&frame, options.max_crop_ratio).unwrap_or(frame)
         } else {
             frame
         };
 
         let mut encoded = render_and_encode_viewport(
-            &cropped,
+            cropped,
             profile.width_px,
             profile.height_px,
             keep_color,
@@ -251,7 +343,13 @@ fn process_single_source(
             options.image_format,
             &raw.entry_name,
         )?;
-        encoded.spread_hint = spread_hint;
+        // A standalone cover must be centered to keep Kobo facing-page pairs aligned.
+        encoded.spread_hint = if cover && outputs.is_empty() && spread_hint == PageSpreadHint::Auto
+        {
+            PageSpreadHint::Center
+        } else {
+            spread_hint
+        };
         outputs.push(encoded);
     }
 
@@ -282,7 +380,13 @@ pub fn is_meaningfully_color(img: &DynamicImage, chroma_threshold: u8) -> bool {
         return false;
     }
 
-    let rgb = img.to_rgb8();
+    let converted;
+    let rgb = if let Some(rgb) = img.as_rgb8() {
+        rgb
+    } else {
+        converted = img.to_rgb8();
+        &converted
+    };
     let step_x = (w / 64).max(1);
     let step_y = (h / 64).max(1);
 
@@ -372,8 +476,10 @@ fn slice_vertical_strip(
         return vec![strip.clone()];
     }
 
-    let gray = strip.to_luma8();
-    let row_energy = compute_row_energy(&gray);
+    let row_energy = match strip.as_luma8() {
+        Some(gray) => compute_row_energy(gray),
+        None => compute_row_energy(&strip.to_luma8()),
+    };
 
     let mut slices = Vec::new();
     let mut y = 0u32;
@@ -457,20 +563,30 @@ fn find_cleanest_gutter(row_energy: &[u64], min_y: usize, max_y: usize, ideal_y:
 /// Trims uniform white or black borders up to `max_crop_ratio` per edge (e.g. 8%), leaving a 4px
 /// safety pad around detected content so speech bubbles, bleed art, or sparse pages stay intact.
 pub fn auto_crop_guarded(img: &DynamicImage, max_crop_ratio: f32) -> DynamicImage {
+    cropped_frame(img, max_crop_ratio).unwrap_or_else(|| img.clone())
+}
+
+fn cropped_frame(img: &DynamicImage, max_crop_ratio: f32) -> Option<DynamicImage> {
     let (w, h) = img.dimensions();
     if w < 64 || h < 64 {
-        return img.clone();
+        return None;
     }
 
     let capped_ratio = max_crop_ratio.clamp(0.0, 0.25);
     let max_dx = ((w as f32) * capped_ratio).floor() as u32;
     let max_dy = ((h as f32) * capped_ratio).floor() as u32;
     if max_dx == 0 && max_dy == 0 {
-        return img.clone();
+        return None;
     }
 
-    let gray = img.to_luma8();
-    let bg_is_dark = detect_border_is_dark(&gray);
+    let converted;
+    let gray = if let Some(gray) = img.as_luma8() {
+        gray
+    } else {
+        converted = img.to_luma8();
+        &converted
+    };
+    let bg_is_dark = detect_border_is_dark(gray);
 
     let is_bg = |luma: u8| -> bool { if bg_is_dark { luma <= 16 } else { luma >= 240 } };
 
@@ -529,12 +645,12 @@ pub fn auto_crop_guarded(img: &DynamicImage, max_crop_ratio: f32) -> DynamicImag
     right = right.saturating_sub(4);
 
     if top == 0 && bottom == 0 && left == 0 && right == 0 {
-        return img.clone();
+        return None;
     }
 
     let new_w = w.saturating_sub(left + right).max(1);
     let new_h = h.saturating_sub(top + bottom).max(1);
-    img.crop_imm(left, top, new_w, new_h)
+    Some(img.crop_imm(left, top, new_w, new_h))
 }
 
 fn detect_border_is_dark(gray: &GrayImage) -> bool {
@@ -564,7 +680,7 @@ fn build_gamma_lut(gamma: f32) -> [u8; 256] {
 }
 
 fn render_and_encode_viewport(
-    frame: &DynamicImage,
+    frame: DynamicImage,
     viewport_w: u32,
     viewport_h: u32,
     keep_color: bool,
@@ -589,7 +705,7 @@ fn render_and_encode_viewport(
     let resize_opts = ResizeOptions::new().resize_alg(ResizeAlg::Convolution(FilterType::Lanczos3));
 
     if keep_color {
-        let rgb = frame.to_rgb8();
+        let rgb = frame.into_rgb8();
         let bg_fill = if detect_rgb_border_is_dark(&rgb) {
             0u8
         } else {
@@ -627,7 +743,7 @@ fn render_and_encode_viewport(
 
         encode_rgb(&canvas, image_format, entry_name)
     } else {
-        let gray = frame.to_luma8();
+        let gray = frame.into_luma8();
         let bg_fill = if detect_border_is_dark(&gray) {
             0u8
         } else {

@@ -84,6 +84,25 @@ export function KoboSync({
     };
   }, [reader.id, allowNewer]);
 
+  useEffect(() => {
+    const pending = status?.pending_verification;
+    if (busy || status?.device.id !== reader.id || !pending?.length) return;
+    let active = true;
+    async function checkBooks(ids: string[]) {
+      for (const id of ids) {
+        await kobo.verifyBook(reader.id, id);
+        if (!active) return;
+      }
+      // Also finish any coarse-timestamp files that were too new to cache.
+      const verified = await kobo.status(reader.id, allowNewer, true);
+      if (active) setStatus(verified);
+    }
+    void checkBooks(pending).catch((e) => {
+      if (active) setError("Could not verify the books on this Kobo. " + String(e));
+    });
+    return () => { active = false; };
+  }, [status, reader.id, allowNewer, busy]);
+
   function invalidate() {
     setPreview(null);
     setFreeFirst(false);

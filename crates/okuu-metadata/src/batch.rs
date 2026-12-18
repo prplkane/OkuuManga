@@ -27,8 +27,9 @@ pub fn scan_folder(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
             has_pages = true;
         }
     }
-    if paths.is_empty() && has_pages {
-        paths.push(folder.to_owned());
+    // A loose cover beside nested chapters belongs to the selected book.
+    if has_pages && paths.iter().all(|path| path.is_dir()) {
+        return Ok(vec![folder.to_owned()]);
     }
     paths.sort();
     Ok(paths)
@@ -38,6 +39,7 @@ pub fn scan_folder(folder: &Path) -> Result<Vec<PathBuf>, LibraryError> {
 #[serde(rename_all = "snake_case")]
 pub enum ImportStatus {
     Existing,
+    Reconnect,
     New,
     Damaged,
 }
@@ -52,7 +54,7 @@ pub struct ReviewedSource {
     pub detail: Option<String>,
 }
 
-fn inspect(db: &LibraryDb, path: &Path) -> Result<(String, usize, bool), LibraryError> {
+fn inspect(db: &LibraryDb, path: &Path) -> Result<(String, usize, ImportStatus), LibraryError> {
     let fingerprint = compute_source_fingerprint(path)?;
     let pages = validate_source(path).map_err(|e| LibraryError::InvalidInput(e.to_string()))?;
     if compute_source_fingerprint(path)? != fingerprint {
@@ -61,9 +63,17 @@ fn inspect(db: &LibraryDb, path: &Path) -> Result<(String, usize, bool), Library
         ));
     }
     let existing = if path.is_dir() {
-        db.has_directory_source(&std::path::absolute(path)?, &fingerprint)?
+        if db.has_directory_source(&std::path::absolute(path)?, &fingerprint)? {
+            ImportStatus::Existing
+        } else {
+            ImportStatus::New
+        }
     } else {
-        db.exact_archive(&fingerprint)?.is_some()
+        match db.exact_archive(&fingerprint)? {
+            Some(source) if source.source_missing => ImportStatus::Reconnect,
+            Some(_) => ImportStatus::Existing,
+            None => ImportStatus::New,
+        }
     };
     Ok((fingerprint, pages, existing))
 }
@@ -94,15 +104,18 @@ pub fn review_sources(db: &LibraryDb, paths: &[PathBuf]) -> Vec<ReviewedSource> 
                         hash.clone()
                     };
                     let first = seen.get(&identity);
-                    row.status = if existing || first.is_some() {
+                    row.status = if first.is_some() {
                         ImportStatus::Existing
                     } else {
-                        ImportStatus::New
+                        existing
                     };
-                    row.detail = if existing {
-                        Some("Already in Library".into())
-                    } else {
-                        first.map(|name| format!("Same source as {name} in this review"))
+                    row.detail = match (first, &row.status) {
+                        (Some(name), _) => Some(format!("Same source as {name} in this review")),
+                        (_, ImportStatus::Reconnect) => Some(
+                            "Exact copy of a missing book. Reconnect to keep its edits.".into(),
+                        ),
+                        (_, ImportStatus::Existing) => Some("Already in Library".into()),
+                        _ => None,
                     };
                     seen.entry(identity).or_insert_with(|| row.label.clone());
                     row.pages = Some(pages);

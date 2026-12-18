@@ -33,6 +33,10 @@ pnpm --filter @okuu/desktop exec tauri build --ci --bundles nsis
 
 On Windows the installer is under `target/release/bundle/nsis/`. To exercise the package on an account without an existing installation, generate the synthetic book with `cargo run --locked -p okuu-cli -- hardware-fixture out/sample`. Install the test drivers with `python -m pip install playwright==1.58.0 pywin32==311`, then run `python scripts/test_windows_installer.py <setup.exe> out/sample/okuu-clara-bw-test-source.cbz`. The check opens the installed WebView2 app, uses its file picker, converts the sample, reopens the library and uninstalls. On a clean account, add `--shortcuts` to exercise the Start menu and Desktop shortcuts as well.
 
+## Conversion performance on Windows
+
+Build the CLI with `cargo build --release --locked -p okuu-cli`. With Python 3.11 or newer, Pillow and psutil, run `python scripts/test_conversion_performance.py target/release/okuu.exe`. The test checks a 300 MB peak working set on two synthetic 200-page books, verifies the detailed export and compares two status reads on a simulated Kobo. It reports conversion times separately because CPU load varies. Allow about 1 GB of temporary space.
+
 ## Windows beta and packaged-app checks
 
 To build and test the My Reader Windows beta from the repository root, run the commands below in PowerShell. The simulated Kobo checks also use Pillow and the Windows English OCR language. The installer test uses empty app-data directories and checks that Windows has no existing OkuuManga installation. It launches the installed executable for transfer, reconnect, cover review, author collections and undo.
@@ -45,7 +49,7 @@ python scripts/test_windows_installer.py target/release/bundle/nsis/OkuuManga_0.
 
 For a side-by-side installer, append `--config src-tauri/windows-beta-side-by-side.conf.json` to the beta build command. Windows registers this package as **OkuuManga Beta**. It has a separate library, conversion cache and shortcut. Pass `--side-by-side` to the installer check for this package.
 
-Run `python scripts/test_library_beta.py target/release/okuu-desktop.exe` with Pillow, Playwright and pywin32 to verify batch recovery and compare the displayed preview to exported page images in both themes.
+Run `python scripts/test_library_beta.py target/release/okuu-desktop.exe` with Pillow, Playwright and pywin32 to verify batch recovery, shared series edits and duplicate replacement handling, and compare the displayed preview to exported page images in both themes.
 
 Run `python scripts/test_library_transfer_ui.py target/release/okuu-desktop.exe` to check that Library selection stays in place and that Send from Library shows the correct covers, explains each action and sends exactly the reviewed volumes. The test uses a disposable Library and simulated Kobo. Add `--screenshots <folder>` to save the light and dark views.
 

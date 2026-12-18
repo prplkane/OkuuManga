@@ -3,7 +3,7 @@ import {invokeDesktop} from "../../lib/ipc";
 export interface ReviewedSource {
   path: string;
   label: string;
-  status: "new" | "existing" | "damaged";
+  status: "new" | "reconnect" | "existing" | "damaged";
   pages: number | null;
   fingerprint: string | null;
   detail: string | null;
@@ -11,14 +11,14 @@ export interface ReviewedSource {
 export interface ImportResult {path: string; item_id: string | null; error: string | null}
 
 export const batchApi = {
-  async choose(folder: boolean): Promise<ReviewedSource[] | null> {
+  async choose(folder: boolean, asBook = false): Promise<ReviewedSource[] | null> {
     const {open} = await import("@tauri-apps/plugin-dialog");
     const selected = folder
       ? await open({directory: true, title: "Review a manga folder"})
       : await open({multiple: true, title: "Review manga files", filters: [{name: "Manga archives", extensions: ["cbz","zip","7z","cb7"]}]});
     if (!selected) return null;
     return invokeDesktop<ReviewedSource[]>("review_library_import", {
-      paths: folder ? [] : Array.isArray(selected) ? selected : [selected], folder: folder ? selected : null,
+      paths: Array.isArray(selected) ? selected : [selected], folder: folder && !asBook ? selected : null,
     });
   },
   review: (path: string) => invokeDesktop<ReviewedSource[]>("review_library_import", {paths: [path]}),

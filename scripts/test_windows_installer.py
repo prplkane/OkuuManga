@@ -80,20 +80,25 @@ def choose_archive(pid, source):
     dialog_seen = False
     while time.monotonic() < deadline:
         for dialog in windows_for(pid):
-            if win32gui.GetClassName(dialog) != "#32770":
-                continue
-            dialog_seen = True
-            fields = []
-            win32gui.EnumChildWindows(dialog, lambda hwnd, _: fields.append(hwnd), None)
-            names = [hwnd for hwnd in fields if win32gui.GetClassName(hwnd) == "Edit"
-                     and win32gui.IsWindowVisible(hwnd)
-                     and (win32gui.GetDlgCtrlID(hwnd) == 1152
-                          or "ComboBox" in win32gui.GetClassName(win32gui.GetParent(hwnd)))]
-            if names:
-                filename = max(names, key=lambda h: win32gui.GetWindowRect(h)[1])
-                win32gui.SendMessage(filename, win32con.WM_SETTEXT, 0, str(source))
-                win32gui.PostMessage(win32gui.GetDlgItem(dialog, win32con.IDOK), win32con.BM_CLICK, 0, 0)
-                return
+            try:
+                if win32gui.GetClassName(dialog) != "#32770":
+                    continue
+                dialog_seen = True
+                fields = []
+                win32gui.EnumChildWindows(dialog, lambda hwnd, _: fields.append(hwnd), None)
+                names = [hwnd for hwnd in fields if win32gui.GetClassName(hwnd) == "Edit"
+                         and win32gui.IsWindowVisible(hwnd)
+                         and (win32gui.GetDlgCtrlID(hwnd) == 1152
+                              or "ComboBox" in win32gui.GetClassName(win32gui.GetParent(hwnd)))]
+                if names:
+                    filename = max(names, key=lambda h: win32gui.GetWindowRect(h)[1])
+                    win32gui.SendMessage(filename, win32con.WM_SETTEXT, 0, str(source))
+                    win32gui.PostMessage(win32gui.GetDlgItem(dialog, win32con.IDOK), win32con.BM_CLICK, 0, 0)
+                    return
+            except pywintypes.error as error:
+                # The picker or one of its children can close after windows_for returned.
+                if error.winerror != 1400:
+                    raise
         time.sleep(0.1)
     if dialog_seen:
         raise RuntimeError("The file picker opened but its filename field was unavailable.")

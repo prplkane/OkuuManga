@@ -1,6 +1,94 @@
 use super::*;
 
+pub(super) enum FileCheck {
+    Missing,
+    Pending,
+    Checked(String),
+}
+
+// Only browsing uses this stamp. Replacement, deletion, repair and recovery always read the file.
+fn stamp(meta: &fs::Metadata) -> Option<String> {
+    use std::time::UNIX_EPOCH;
+    let modified = meta.modified().ok()?;
+    let time = modified.duration_since(UNIX_EPOCH).ok()?;
+    // A fresh FAT timestamp can still mask a second write in the same two-second interval.
+    if time.subsec_nanos() == 0 && modified.elapsed().ok()? < Duration::from_secs(3) {
+        return None;
+    }
+    let created = meta
+        .created()
+        .ok()
+        .and_then(|t| t.duration_since(UNIX_EPOCH).ok());
+    Some(format!(
+        "{}:{}:{:?}",
+        meta.len(),
+        time.as_nanos(),
+        created.map(|t| t.as_nanos())
+    ))
+}
+
 impl Manager {
+    /// Check one pending book at a time so the desktop can release the reader lock between books.
+    pub fn verify_status_book(&self, volume_id: &str) -> Result<()> {
+        self.status_check(&self.by_id(volume_id)?, true)?;
+        Ok(())
+    }
+
+    pub(super) fn forget_check(&self, path: &str) -> Result<()> {
+        self.ledger.execute(
+            "DELETE FROM kobo_file_checks WHERE device=? AND path=?",
+            params![self.device.info.id, path],
+        )?;
+        Ok(())
+    }
+
+    pub(super) fn status_check(&self, receipt: &Receipt, verify: bool) -> Result<FileCheck> {
+        let path = self.device.book_path(&receipt.path, false)?;
+        let device = &self.device.info.id;
+        let meta = plain(&path)?;
+        let before = meta.as_ref().and_then(stamp);
+        if let Some(mark) = &before
+            && let Some(digest) = self
+                .ledger
+                .query_row(
+                    "SELECT digest FROM kobo_file_checks WHERE device=? AND path=? AND stamp=?",
+                    params![device, receipt.path, mark],
+                    |row| row.get(0),
+                )
+                .optional()?
+        {
+            return Ok(FileCheck::Checked(digest));
+        }
+        self.forget_check(&receipt.path)?;
+        let Some(meta) = meta else {
+            return Ok(FileCheck::Missing);
+        };
+        if !verify {
+            return Ok(FileCheck::Pending);
+        }
+        let (digest, size) = fingerprint(&path)?;
+        let after = plain(&path)?;
+        if size != meta.len()
+            || !after.is_some_and(|m| {
+                m.is_file()
+                    && m.len() == size
+                    && m.modified().ok() == meta.modified().ok()
+                    && m.created().ok() == meta.created().ok()
+            })
+        {
+            return fail(
+                "The Kobo book changed during verification. Refresh the reader and try again.",
+            );
+        }
+        if let Some(mark) = before {
+            self.ledger.execute(
+                "INSERT INTO kobo_file_checks(device,path,stamp,digest) VALUES(?,?,?,?)",
+                params![device, receipt.path, mark, digest],
+            )?;
+        }
+        Ok(FileCheck::Checked(digest))
+    }
+
     pub(super) fn remember_sources(
         &self,
         plan: &LibraryPlan,

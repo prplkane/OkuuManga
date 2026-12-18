@@ -136,6 +136,7 @@ def verify(exe, root, shots):
                 if theme == "Dark":
                     plan.get_by_role("button", name="Apply reviewed sync", exact=True).press("Enter")
                     expect(sync.get_by_text("Transfer complete.", exact=False)).to_be_visible(timeout=30000)
+                    expect(sync.get_by_role("region", name="Books previously sent")).to_contain_text("Copied — eject to import")
                 else:
                     tiles.get_by_role("checkbox", name=titles["Ink Study"], exact=True).press("Space")
                     expect(plan).to_have_count(0)
@@ -151,6 +152,15 @@ def verify(exe, root, shots):
             history = sync.get_by_role("region", name="Books previously sent")
             expect(history.get_by_role("listitem")).to_have_count(1)
             expect(history.get_by_role("listitem")).to_contain_text(titles["Ink Study"])
+            expect(history).to_contain_text("Copied — eject to import")
+            # Leave the length unchanged and force a distinct stamp, even on a coarse file system.
+            stamp = sent.stat().st_mtime - 60
+            with sent.open("r+b") as copy:
+                copy.write(b"XX")
+            os.utime(sent, (stamp, stamp))
+            page.get_by_role("button", name="Refresh readers").press("Enter")
+            expect(history).to_contain_text("File changed outside OkuuManga", timeout=15000)
+            expect(sync.get_by_role("button", name="Preview sync", exact=True)).to_be_disabled()
             expect(sync.get_by_text("No volumes selected", exact=True)).to_be_visible()
             assert not errors, errors
     print("Both themes showed the two correct covers, help, and the selected titles. Only the reviewed book was sent and appeared in history after restart.", flush=True)

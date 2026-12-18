@@ -72,7 +72,7 @@ fn print_usage() {
              [--preview-id <token>] [--free-space-first] [--allow-newer-schema] [--profile <id>] [--fxl-ext]\n\
              [--no-crop] [--no-strip-slice]\n\
            okuu convert <input> -o <output> [options]\n\
-           okuu scan-folder <folder> [--db <library.sqlite>]\n\
+           okuu scan-folder <folder> [--as-book] [--db <library.sqlite>]\n\
            okuu replaced-archive <archive> --update | --separate [--db <library.sqlite>]\n\
              After an archive is replaced by different pages, update its book or import it as another.\n\
            okuu pack-series <series_id> [--profile <id>] [--db <library.sqlite>] [--cache-dir <dir>]\n\
@@ -80,13 +80,13 @@ fn print_usage() {
            okuu bench [page_count]\n\
          \n\
          CONVERT OPTIONS:\n\
-           -o, --output <path>       Output KEPUB path (default: <input_stem>.kepub.epub)\n\
+           -o, --output <path>       Output KEPUB path (default: archive stem or full folder name + .kepub.epub)\n\
            --profile <id>            Kobo profile ID (default: clara-bw)\n\
            --title <title>           Book display title\n\
            --series <name>           Series name for OPF collection & Calibre tags\n\
            --index <number>          Volume / series number (e.g. 1, 2.5)\n\
            --author <name>           Creator / mangaka name\n\
-           --rtl | --ltr             Reading direction (default: --rtl)\n\
+           --rtl | --ltr             Override ComicInfo direction (fallback: --rtl)\n\
            --spread <mode>           split | rotate | both | keep (default: split)\n\
            --fxl-ext                 Use .fxl.kepub.epub suffix instead of .kepub.epub\n\
            --no-crop                 Disable guarded margin auto-crop\n\
@@ -137,6 +137,7 @@ fn cmd_convert(args: &[String]) -> Result<(), String> {
     let mut series_index: Option<f64> = None;
     let mut authors: Vec<String> = Vec::new();
     let mut emit_json = false;
+    let mut direction = None;
 
     let mut i = 0usize;
     while i < args.len() {
@@ -171,8 +172,8 @@ fn cmd_convert(args: &[String]) -> Result<(), String> {
                 i += 1;
                 authors.push(args.get(i).ok_or("Missing value for --author")?.clone());
             }
-            "--rtl" => options.reading_direction = ReadingDirection::Rtl,
-            "--ltr" => options.reading_direction = ReadingDirection::Ltr,
+            "--rtl" => direction = Some(ReadingDirection::Rtl),
+            "--ltr" => direction = Some(ReadingDirection::Ltr),
             "--spread" => {
                 i += 1;
                 let m = args.get(i).ok_or("Missing value for --spread")?.as_str();
@@ -200,10 +201,18 @@ fn cmd_convert(args: &[String]) -> Result<(), String> {
     }
 
     let input_path = input.ok_or("Missing <input> path")?;
-    let stem = input_path
-        .file_stem()
-        .and_then(|s| s.to_str())
-        .unwrap_or("book");
+    let input_path = if input_path.is_dir() {
+        std::path::absolute(input_path).map_err(|e| e.to_string())?
+    } else {
+        input_path
+    };
+    let stem = if input_path.is_dir() {
+        input_path.file_name()
+    } else {
+        input_path.file_stem()
+    }
+    .and_then(|s| s.to_str())
+    .unwrap_or("book");
 
     let out_path = output.unwrap_or_else(|| {
         let file_name = format!("{stem}{}", options.extension.suffix());
@@ -214,6 +223,7 @@ fn cmd_convert(args: &[String]) -> Result<(), String> {
     });
 
     let embedded = okuu_metadata::read_comic_info_from_path(&input_path).unwrap_or_default();
+    options.reading_direction = direction.or(embedded.reading_direction).unwrap_or_default();
     if authors.is_empty() {
         authors = okuu_metadata::author::author_names(embedded.authors.iter().map(String::as_str));
     }
@@ -362,10 +372,12 @@ fn cmd_scan_folder(args: &[String]) -> Result<(), String> {
         return Err("Missing <folder> path to scan.".to_string());
     }
     let folder = PathBuf::from(&args[0]);
+    let mut as_book = false;
     let mut db_path = PathBuf::from("out/library.sqlite");
     let mut i = 1usize;
     while i < args.len() {
         match args[i].as_str() {
+            "--as-book" => as_book = true,
             "--db" => {
                 i += 1;
                 db_path = PathBuf::from(args.get(i).ok_or("Missing value for --db")?);
@@ -377,7 +389,12 @@ fn cmd_scan_folder(args: &[String]) -> Result<(), String> {
 
     let db = LibraryDb::open(&db_path).map_err(|e| e.to_string())?;
     let mut touched_series = Vec::new();
-    for path in okuu_metadata::batch::scan_folder(&folder).map_err(|e| e.to_string())? {
+    let paths = if as_book {
+        vec![folder]
+    } else {
+        okuu_metadata::batch::scan_folder(&folder).map_err(|e| e.to_string())?
+    };
+    for path in paths {
         let source = match register_source(&db, &path) {
             Ok(source) => source,
             Err(e @ LibraryError::ReplacedArchive { .. }) => {

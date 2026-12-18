@@ -75,7 +75,8 @@ pub(super) fn current_output(
         .map_err(|e| e.to_string())?
         .ok_or("Convert this volume for the current settings first.")?;
     let file = Path::new(&report.output_path);
-    if !file.is_file()
+    if !report.verify_output().map_err(|e| e.to_string())?
+        || !file.is_file()
         || !file
             .file_name()
             .and_then(|name| name.to_str())

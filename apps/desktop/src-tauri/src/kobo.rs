@@ -1,27 +1,24 @@
 use okuu_kobo::{Manager, Preview, RepairResult, Selection, Status};
 use tauri::Manager as _;
 
+fn manager(app: &tauri::AppHandle, id: &str) -> okuu_readers::Result<Manager> {
+    let db = super::database_path(app)?;
+    let cache = app.path().app_cache_dir()?.join("converted");
+    let okuu_readers::Reader::Kobo(device) = super::readers::selected(app, id)? else {
+        return Err("This reader uses folder transfers.".into());
+    };
+    Ok(Manager::open(device, &db, &cache)?)
+}
+
 async fn with_device<T: Send + 'static>(
     app: tauri::AppHandle,
     id: String,
     work: impl FnOnce(Manager) -> okuu_kobo::Result<T> + Send + 'static,
 ) -> Result<T, String> {
-    let db = super::database_path(&app).map_err(|e| e.to_string())?;
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("converted");
     tauri::async_runtime::spawn_blocking(move || {
-        let access = app.state::<super::readers::Folders>();
-        // Status and collections both open a Manager with an exclusive sync file lock.
-        // Queue the app's requests before acquiring it, including on first connection.
-        let _exclusive = access.1.write().map_err(|_| "Reader access is busy.")?;
-        let okuu_readers::Reader::Kobo(device) = super::readers::selected(&app, &id)? else {
-            return Err("This reader uses folder transfers.".into());
-        };
-        work(Manager::open(device, &db, &cache).map_err(|e| e.to_string())?)
-            .map_err(|e| e.to_string())
+        let state = app.state::<super::readers::Folders>();
+        let _exclusive = state.access.write().map_err(|_| "Reader access is busy.")?;
+        work(manager(&app, &id).map_err(|e| e.to_string())?).map_err(|e| e.to_string())
     })
     .await
     .map_err(|e| e.to_string())?
@@ -57,8 +54,29 @@ pub async fn kobo_status(
     app: tauri::AppHandle,
     device_id: String,
     allow_newer: bool,
+    verify: Option<bool>,
 ) -> Result<Status, String> {
-    with_device(app, device_id, move |m| m.status(allow_newer)).await
+    with_device(app, device_id, move |m| {
+        if verify.unwrap_or(true) {
+            m.status(allow_newer)
+        } else {
+            m.browse_status(allow_newer)
+        }
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn kobo_verify_book(
+    app: tauri::AppHandle,
+    device_id: String,
+    volume_id: String,
+) -> Result<(), String> {
+    super::readers::managing(app, move |app| {
+        manager(app, &device_id)?.verify_status_book(&volume_id)?;
+        Ok(())
+    })
+    .await
 }
 
 #[tauri::command]

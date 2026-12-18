@@ -31,6 +31,7 @@ export interface DeviceStatus {
     percent: number | null;
   }[];
   recoverable: Change[];
+  pending_verification?: string[];
 }
 export interface Selection {
   volumes: string[];
@@ -60,13 +61,15 @@ const statusReads = new Map<string, Promise<DeviceStatus>>();
 function readStatus(
   deviceId: string,
   allowNewer: boolean,
+  verify = false,
 ): Promise<DeviceStatus> {
-  const key = deviceId + "/" + allowNewer;
+  const key = deviceId + "/" + allowNewer + "/" + verify;
   const pending = statusReads.get(key);
   if (pending) return pending;
   const read = invoke<DeviceStatus>("kobo_status", {
     deviceId,
     allowNewer,
+    verify,
   }).finally(() => statusReads.delete(key));
   statusReads.set(key, read);
   return read;
@@ -74,6 +77,8 @@ function readStatus(
 
 export const kobo = {
   status: readStatus,
+  verifyBook: (deviceId: string, volumeId: string) =>
+    invoke<void>("kobo_verify_book", { deviceId, volumeId }),
   preview: (deviceId: string, selection: Selection) =>
     invoke<Preview>("kobo_preview", { deviceId, selection }),
   apply: (

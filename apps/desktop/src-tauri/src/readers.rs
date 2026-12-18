@@ -8,7 +8,11 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_dialog::DialogExt;
 
 #[derive(Default)]
-pub struct Folders(Mutex<BTreeMap<String, PathBuf>>, pub(crate) RwLock<()>);
+pub struct Folders {
+    known: Mutex<BTreeMap<String, PathBuf>>,
+    pub(crate) access: RwLock<()>,
+    manager: Mutex<()>,
+}
 
 #[derive(serde::Serialize)]
 pub struct NamedReader {
@@ -27,7 +31,10 @@ fn named_reader(reader: &Reader, db: &okuu_core::LibraryDb) -> okuu_readers::Res
 fn connected(app: &AppHandle) -> Result<Vec<Reader>, String> {
     let mut found = discover();
     let folders = app.state::<Folders>();
-    let mut known = folders.0.lock().map_err(|_| "Reader selection is busy.")?;
+    let mut known = folders
+        .known
+        .lock()
+        .map_err(|_| "Reader selection is busy.")?;
     known.retain(|id, path| {
         let Ok(reader) = Reader::at(path) else {
             return false;
@@ -79,9 +86,23 @@ async fn reading<T: Send + 'static>(
     work: impl FnOnce(&AppHandle) -> okuu_readers::Result<T> + Send + 'static,
 ) -> Result<T, String> {
     blocking(move || {
-        let access = app.state::<Folders>();
-        let _read = access.1.read().map_err(|_| "Reader access is busy.")?;
+        let state = app.state::<Folders>();
+        let _read = state.access.read().map_err(|_| "Reader access is busy.")?;
         work(&app)
+    })
+    .await
+}
+
+/// These operations use the Manager's per-reader file lock. Serialize them
+/// while still letting catalog and cover reads proceed during a long hash.
+pub(crate) async fn managing<T: Send + 'static>(
+    app: AppHandle,
+    work: impl FnOnce(&AppHandle) -> okuu_readers::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    reading(app, move |app| {
+        let state = app.state::<Folders>();
+        let _manager = state.manager.lock().map_err(|_| "Reader access is busy.")?;
+        work(app)
     })
     .await
 }
@@ -99,7 +120,7 @@ pub async fn reader_choose_folder(app: AppHandle) -> Result<Option<NamedReader>,
         };
         let reader = Reader::at(&path.into_path()?)?;
         app.state::<Folders>()
-            .0
+            .known
             .lock()
             .map_err(|_| "Reader selection is busy.")?
             .insert(reader.id().into(), reader.root().to_owned());
@@ -174,7 +195,7 @@ pub async fn reader_apply(
     token: String,
     draft: Option<ManualEdit>,
 ) -> Result<Applied, String> {
-    reading(app, move |app| {
+    managing(app, move |app| {
         selected(app, &device_id)?.apply(
             &super::database_path(app)?,
             &app.path().app_cache_dir()?.join("converted"),
@@ -230,7 +251,7 @@ pub async fn reader_author_apply(
     name: String,
     token: String,
 ) -> Result<Applied, String> {
-    reading(app, move |app| {
+    managing(app, move |app| {
         selected(app, &device_id)?.apply_author(
             &super::database_path(app)?,
             &app.path().app_cache_dir()?.join("converted"),
@@ -268,7 +289,7 @@ pub async fn reader_series_author_apply(
     author_token: String,
     token: String,
 ) -> Result<Applied, String> {
-    reading(app, move |app| {
+    managing(app, move |app| {
         selected(app, &device_id)?.apply_series_authors(
             &super::database_path(app)?,
             &app.path().app_cache_dir()?.join("converted"),
@@ -283,8 +304,8 @@ pub async fn reader_series_author_apply(
 #[tauri::command]
 pub async fn reader_eject(app: AppHandle, device_id: String) -> Result<(), String> {
     blocking(move || {
-        let access = app.state::<Folders>();
-        let _exclusive = access.1.write().map_err(|_| "Reader access is busy.")?;
+        let state = app.state::<Folders>();
+        let _exclusive = state.access.write().map_err(|_| "Reader access is busy.")?;
         selected(&app, &device_id)?.eject(
             &super::database_path(&app)?,
             &app.path().app_cache_dir()?.join("converted"),

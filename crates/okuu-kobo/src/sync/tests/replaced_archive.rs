@@ -153,3 +153,127 @@ fn reimporting_a_replaced_archive_waits_for_the_choice() {
     );
     assert_eq!(m.library.get_source_item(&book.id).unwrap(), book);
 }
+
+#[test]
+fn same_length_cache_damage_never_replaces_a_readable_reader_copy() {
+    let f = Fixture::new();
+    let path = f.temp.path().join("Sky.cbz");
+    archive(&path, "Sky", "Writer", 55);
+    let m = f.manager();
+    let source = register_source(&m.library, &path).unwrap();
+    let (_, volumes) = LibraryPlan::reconciled(&m.library, &source.series_id).unwrap();
+    let id = &volumes[0].id;
+    let book = f.mount.join(send(&m, id).path);
+    let before = digest(&book);
+    let cached: String = m
+        .ledger
+        .query_row(
+            "SELECT output_path FROM conversion_cache WHERE volume_id=?",
+            [id],
+            |r| r.get(0),
+        )
+        .unwrap();
+    drop(m);
+    let cached = Path::new(&cached);
+    let damage = || {
+        fs::write(
+            cached,
+            vec![0; fs::metadata(cached).unwrap().len() as usize],
+        )
+        .unwrap()
+    };
+    damage();
+    fs::File::options()
+        .write(true)
+        .open(cached)
+        .unwrap()
+        .set_modified(std::time::SystemTime::now() - std::time::Duration::from_secs(60))
+        .unwrap();
+    let check = f.manager();
+    let plan = LibraryPlan::load(&check.library, &source.series_id).unwrap();
+    assert!(
+        plan.current_conversion(
+            &check.library,
+            &plan.volumes[0],
+            id,
+            &ConversionOptions::default()
+        )
+        .unwrap()
+        .is_none()
+    );
+    drop(check);
+    let offline = path.with_extension("offline");
+    fs::rename(&path, &offline).unwrap();
+    assert!(f.manager().preview(&select(id)).is_err());
+    assert_eq!(digest(&book), before);
+    fs::rename(offline, path).unwrap();
+    assert!(
+        f.manager()
+            .preview(&select(id))
+            .unwrap()
+            .incoming
+            .is_empty()
+    );
+    assert_eq!(digest(cached), before);
+    assert_eq!(digest(&book), before);
+    opened(&book);
+}
+
+#[test]
+fn a_fresh_replacement_cannot_duplicate_another_chapter_on_update() {
+    let f = Fixture::new();
+    let a = f.temp.path().join("One.cbz");
+    let b = f.temp.path().join("Two.cbz");
+    archive(&a, "Sky", "A", 35);
+    archive(&b, "Sky", "B", 190);
+    let m = f.manager();
+    let first = register_source(&m.library, &a).unwrap();
+    let second = register_source(&m.library, &b).unwrap();
+    fs::copy(&b, &a).unwrap();
+    assert!(m.library.archive_replaced(&first, None).unwrap());
+    let err = resolve_replaced_archive(&m.library, &first.id, ReplacedArchiveChoice::UpdateBook)
+        .unwrap_err();
+    assert!(err.to_string().contains("Two.cbz"));
+    assert_eq!(m.library.get_source_item(&first.id).unwrap(), first);
+    let reused =
+        resolve_replaced_archive(&m.library, &first.id, ReplacedArchiveChoice::SeparateBook)
+            .unwrap();
+    assert_eq!(reused.id, second.id);
+    assert!(m.library.get_source_item(&first.id).unwrap().source_missing);
+}
+
+#[test]
+fn legacy_cache_entries_need_a_verified_rebuild_before_transfer() {
+    let f = Fixture::new();
+    let path = f.temp.path().join("Oak.cbz");
+    archive(&path, "Oak", "Writer", 70);
+    let m = f.manager();
+    let source = register_source(&m.library, &path).unwrap();
+    let (_, volumes) = LibraryPlan::reconciled(&m.library, &source.series_id).unwrap();
+    let id = &volumes[0].id;
+    let book = f.mount.join(send(&m, id).path);
+    let before = digest(&book);
+    m.ledger.execute("UPDATE conversion_reports SET report_json=json_remove(report_json,'$.output_sha256','$.modified')",[]).unwrap();
+    drop(m);
+    let offline = path.with_extension("away");
+    fs::rename(&path, &offline).unwrap();
+    assert!(f.manager().preview(&select(id)).is_err());
+    assert_eq!(digest(&book), before);
+    fs::rename(&offline, &path).unwrap();
+    assert!(
+        f.manager()
+            .preview(&select(id))
+            .unwrap()
+            .incoming
+            .is_empty()
+    );
+    fs::rename(path, offline).unwrap();
+    assert!(
+        f.manager()
+            .preview(&select(id))
+            .unwrap()
+            .incoming
+            .is_empty()
+    );
+    assert_eq!(digest(&book), before);
+}

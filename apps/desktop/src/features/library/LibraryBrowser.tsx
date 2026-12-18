@@ -2,13 +2,13 @@ import {useMemo, useRef, useState, type ReactNode} from "react";
 import type {QueuedImportItem} from "../../lib/ipc";
 import {LibraryCover} from "./LibraryCover";
 
-const volumeKey = (item: QueuedImportItem) => JSON.stringify([item.series_id,item.volume_key]);
+export const volumeKey = (item: QueuedImportItem) => JSON.stringify([item.series_id,item.volume_key]);
 
 interface Props {
   items: QueuedImportItem[];
   convert: (item: QueuedImportItem) => Promise<boolean>;
   edit: (id: string) => void;
-  children: (visible: QueuedImportItem[], selectVolume: (item: QueuedImportItem) => ReactNode) => ReactNode;
+  children: (visible: QueuedImportItem[], selectVolume: (item: QueuedImportItem) => ReactNode, blocked: Set<string>) => ReactNode;
 }
 export function LibraryBrowser({items,convert,edit,children}: Props) {
   const [query,setQuery] = useState("");
@@ -36,7 +36,18 @@ export function LibraryBrowser({items,convert,edit,children}: Props) {
     if (group) group.push(row); else visibleSeries.set(row.series_id,[row]);
   }
   for (const rows of visibleSeries.values()) rows.sort((a,b) => a.series_index-b.series_index || a.title.localeCompare(b.title, undefined, {numeric:true}));
-  const selectedKeys = Array.from(selected).filter(key=>all.has(key));
+  const replacements = new Map(items.filter(row => row.status === "replaced").map(row => [volumeKey(row), row.id]));
+  const blocked = new Set(replacements.keys());
+  function reviewReplacement(row: QueuedImportItem) {
+    const id = replacements.get(volumeKey(row));
+    if (id) {
+      setQuery("");
+      setView("list");
+      edit(id);
+    }
+  }
+  const selectedKeys = Array.from(selected).filter(key=>all.has(key) && !blocked.has(key));
+  const retryKeys = failures.filter(key=>all.has(key) && !blocked.has(key));
   async function run(keys:string[]) {
     setBusy(true);
     const failed:string[] = [];
@@ -55,7 +66,7 @@ export function LibraryBrowser({items,convert,edit,children}: Props) {
   function selectVolume(row:QueuedImportItem) {
     const key = volumeKey(row);
     if (visibleVolumes.get(key) !== row.id) return null;
-    return <input type="checkbox" aria-label={"Select volume "+row.title} disabled={busy || row.status==="converting"} checked={selected.has(key)}
+    return <input type="checkbox" aria-label={"Select volume "+row.title} disabled={busy || row.status==="converting" || blocked.has(key)} checked={selected.has(key) && !blocked.has(key)}
       onClick={e=>e.stopPropagation()} onChange={e=>{
         const checked = e.target.checked;
         setSelected(old=>{
@@ -76,10 +87,12 @@ export function LibraryBrowser({items,convert,edit,children}: Props) {
       </button>
     </div>}
     {(failures.length > 0 || progress) && <div className="action-row">
-      {failures.length>0 && <button className="button" type="button" disabled={busy} onClick={()=>void run(failures)}>Retry failed volumes ({failures.length})</button>}
+      {retryKeys.length>0 && <button className="button" type="button" disabled={busy} onClick={()=>void run(retryKeys)}>Retry failed volumes ({retryKeys.length})</button>}
       {progress && <span role="status" className="readout">{progress}</span>}</div>}
+    {needle && visible.some(row => blocked.has(volumeKey(row))) && !visible.some(row => row.status === "replaced") &&
+      <button type="button" className="button" onClick={()=>setQuery("")}>Show hidden replaced archives</button>}
     {needle && !visible.length && <p role="status">No matching books.</p>}
-    <div className="library-results">{view==="list" || !items.length ? children(visible,selectVolume) : <>
+    <div className="library-results">{view==="list" || !items.length ? children(visible,selectVolume,blocked) : <>
       <div className="library-covers">{Array.from(visibleSeries,([id,rows])=>{
         const count = new Set(rows.map(volumeKey)).size;
         return <button key={id} type="button" className="library-cover-card" aria-pressed={id===series}
@@ -91,6 +104,7 @@ export function LibraryBrowser({items,convert,edit,children}: Props) {
         <h3 className="section-heading">{group[0].series}</h3>
         {group.filter(row=>visibleVolumes.get(volumeKey(row))===row.id).map(row=><div key={row.id} className="action-row">
           {selectVolume(row)}<button className="button" type="button" aria-label={"Edit "+row.title} onClick={()=>edit(row.id)}>{row.title}</button>
+          {blocked.has(volumeKey(row)) && <button type="button" className="button" onClick={()=>reviewReplacement(row)}>Review replaced archive</button>}
           <span className="readout">{row.status==="converted"?row.pages_label+" pages":row.status}</span>
         </div>)}
       </section>}

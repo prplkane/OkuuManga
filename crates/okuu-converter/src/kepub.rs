@@ -19,18 +19,22 @@ pub fn write_kepub_package(
     chapters: &[ChapterMarker],
     content_sha256_hex: &str,
 ) -> Result<(), ConvertError> {
-    publish(output_path, |file| {
-        write_package(
-            file,
-            metadata,
-            profile,
-            options,
-            pages,
-            chapters,
-            content_sha256_hex,
-        )
+    stream_package(output_path, metadata, profile, options, |write| {
+        for page in pages {
+            write(page)?;
+        }
+        Ok((content_sha256_hex.to_owned(), chapters.to_vec()))
     })
 }
+
+// Only the spine and manifest fields survive after each page has been written.
+struct ManifestPage {
+    file_ext: &'static str,
+    media_type: &'static str,
+    spread_hint: PageSpreadHint,
+}
+
+type PageSink<'a> = dyn FnMut(&EncodedOutputPage) -> Result<(), ConvertError> + 'a;
 
 /// Write beside the destination and rename the finished file into place, so an interrupted
 /// export leaves any previous file at `output_path` as it was.
@@ -52,77 +56,83 @@ fn publish(
     Ok(())
 }
 
-fn write_package(
-    file: &mut File,
+pub(crate) fn stream_package(
+    output_path: &Path,
     metadata: &BookMetadata,
     profile: &KoboModelProfile,
     options: &ConversionOptions,
-    pages: &[EncodedOutputPage],
-    chapters: &[ChapterMarker],
-    content_sha256_hex: &str,
+    produce: impl FnOnce(&mut PageSink<'_>) -> Result<(String, Vec<ChapterMarker>), ConvertError>,
 ) -> Result<(), ConvertError> {
-    let mut zip = ZipWriter::new(file);
+    publish(output_path, |file| {
+        let mut zip = ZipWriter::new(file);
+        // OCF requires `mimetype` to be the first entry, stored uncompressed.
+        let stored_opts =
+            SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
+        let deflated_opts =
+            SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
 
-    // OCF requires `mimetype` to be the first entry, stored uncompressed.
-    let stored_opts = SimpleFileOptions::default().compression_method(CompressionMethod::Stored);
-    let deflated_opts =
-        SimpleFileOptions::default().compression_method(CompressionMethod::Deflated);
-
-    zip.start_file("mimetype", stored_opts)
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    zip.write_all(b"application/epub+zip")?;
-
-    zip.start_file("META-INF/container.xml", deflated_opts)
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    zip.write_all(CONTAINER_XML.as_bytes())?;
-
-    let css = build_manga_css(profile.width_px, profile.height_px);
-    zip.start_file("OEBPS/styles/manga.css", deflated_opts)
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    zip.write_all(css.as_bytes())?;
-
-    // Page images are stored as they are because JPEG and PNG are already compressed.
-    for (idx, page) in pages.iter().enumerate() {
-        let num = idx + 1;
-        let img_rel = format!("OEBPS/images/page-{num:04}.{}", page.file_ext);
-        zip.start_file(&img_rel, stored_opts)
+        zip.start_file("mimetype", stored_opts)
             .map_err(|e| ConvertError::Archive(e.to_string()))?;
-        zip.write_all(&page.bytes)?;
+        zip.write_all(b"application/epub+zip")?;
 
-        let xhtml_rel = format!("OEBPS/text/page-{num:04}.xhtml");
-        let xhtml = build_page_xhtml(
-            num,
-            &metadata.language,
-            page.file_ext,
-            page.width,
-            page.height,
-        );
-        zip.start_file(&xhtml_rel, deflated_opts)
+        zip.start_file("META-INF/container.xml", deflated_opts)
             .map_err(|e| ConvertError::Archive(e.to_string()))?;
-        zip.write_all(xhtml.as_bytes())?;
-    }
+        zip.write_all(CONTAINER_XML.as_bytes())?;
 
-    let book_uuid = deterministic_uuid(content_sha256_hex, &metadata.title, profile.id);
+        let css = build_manga_css(profile.width_px, profile.height_px);
+        zip.start_file("OEBPS/styles/manga.css", deflated_opts)
+            .map_err(|e| ConvertError::Archive(e.to_string()))?;
+        zip.write_all(css.as_bytes())?;
 
-    let nav_xhtml = build_nav_xhtml(metadata, chapters, pages.len());
-    zip.start_file("OEBPS/nav.xhtml", deflated_opts)
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    zip.write_all(nav_xhtml.as_bytes())?;
+        // Page images are stored as they are because JPEG and PNG are already compressed.
+        let mut pages = Vec::new();
+        let (content_hash, chapters) = produce(&mut |page| {
+            let num = pages.len() + 1;
+            let img_rel = format!("OEBPS/images/page-{num:04}.{}", page.file_ext);
+            zip.start_file(&img_rel, stored_opts)
+                .map_err(|e| ConvertError::Archive(e.to_string()))?;
+            zip.write_all(&page.bytes)?;
 
-    // The EPUB 2 NCX is kept for Kobo's older table-of-contents handling.
-    let toc_ncx = build_toc_ncx(&book_uuid, metadata, chapters, pages.len());
-    zip.start_file("OEBPS/toc.ncx", deflated_opts)
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    zip.write_all(toc_ncx.as_bytes())?;
+            let xhtml_rel = format!("OEBPS/text/page-{num:04}.xhtml");
+            let xhtml = build_page_xhtml(
+                num,
+                &metadata.language,
+                page.file_ext,
+                page.width,
+                page.height,
+            );
+            zip.start_file(&xhtml_rel, deflated_opts)
+                .map_err(|e| ConvertError::Archive(e.to_string()))?;
+            zip.write_all(xhtml.as_bytes())?;
+            pages.push(ManifestPage {
+                file_ext: page.file_ext,
+                media_type: page.media_type,
+                spread_hint: page.spread_hint,
+            });
+            Ok(())
+        })?;
 
-    let opf = build_content_opf(&book_uuid, metadata, options, pages);
-    zip.start_file("OEBPS/content.opf", deflated_opts)
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    zip.write_all(opf.as_bytes())?;
+        let book_uuid = deterministic_uuid(&content_hash, &metadata.title, profile.id);
+        let nav_xhtml = build_nav_xhtml(metadata, &chapters, pages.len());
+        zip.start_file("OEBPS/nav.xhtml", deflated_opts)
+            .map_err(|e| ConvertError::Archive(e.to_string()))?;
+        zip.write_all(nav_xhtml.as_bytes())?;
 
-    zip.finish()
-        .map_err(|e| ConvertError::Archive(e.to_string()))?;
-    Ok(())
+        // The EPUB 2 NCX is kept for Kobo's older table-of-contents handling.
+        let toc_ncx = build_toc_ncx(&book_uuid, metadata, &chapters, pages.len());
+        zip.start_file("OEBPS/toc.ncx", deflated_opts)
+            .map_err(|e| ConvertError::Archive(e.to_string()))?;
+        zip.write_all(toc_ncx.as_bytes())?;
+
+        let opf = build_content_opf(&book_uuid, metadata, options, &pages);
+        zip.start_file("OEBPS/content.opf", deflated_opts)
+            .map_err(|e| ConvertError::Archive(e.to_string()))?;
+        zip.write_all(opf.as_bytes())?;
+
+        zip.finish()
+            .map_err(|e| ConvertError::Archive(e.to_string()))?;
+        Ok(())
+    })
 }
 
 const CONTAINER_XML: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
@@ -330,7 +340,7 @@ fn build_content_opf(
     book_uuid: &str,
     metadata: &BookMetadata,
     options: &ConversionOptions,
-    pages: &[EncodedOutputPage],
+    pages: &[ManifestPage],
 ) -> String {
     let safe_title = escape_xml(&metadata.title);
     let safe_lang = escape_xml(if metadata.language.trim().is_empty() {
@@ -455,7 +465,7 @@ fn build_content_opf(
 /// Assigns `rendition:page-spread-center`, `rendition:page-spread-right`, and `rendition:page-spread-left`
 /// across spine items (matching KCC's backward-aligned spread algorithm and Kobo's `epub-spec` cover rule)
 /// so split double-page spreads always pair together in landscape mode and covers stand alone.
-fn compute_spine_spread_properties(pages: &[EncodedOutputPage], rtl: bool) -> Vec<&'static str> {
+fn compute_spine_spread_properties(pages: &[ManifestPage], rtl: bool) -> Vec<&'static str> {
     let mut props = Vec::with_capacity(pages.len());
     let first_flowing = if rtl {
         "rendition:page-spread-right"

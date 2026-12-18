@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import pixelBookUrl from "./styles/pixel-book.png";
 import { ReaderPanel } from "./features/reader/ReaderPanel";
 import { BatchImport } from "./features/library/BatchImport";
-import { LibraryBrowser } from "./features/library/LibraryBrowser";
+import { LibraryBrowser, volumeKey } from "./features/library/LibraryBrowser";
 import { PagePreview } from "./features/library/PagePreview";
 import { SettingsPanel } from "./features/settings/SettingsPanel";
 import { WorkspaceTabs } from "./WorkspaceTabs";
@@ -13,7 +13,7 @@ import {
   ONLINE_LOOKUP_NOTICE,
   type QueuedImportItem,
   type ReadingDirection,
-  convertQueuedItem,
+  chapterEdits, convertQueuedItem,
   isTauriRuntime, openLibraryOutput, readConversionSettings, storeConversionSettings,
   confirmSeriesMatch,
   listLibraryItems,
@@ -25,7 +25,7 @@ import {
 } from "./lib/ipc";
 
 function mergeLibraryRows(
-  current: QueuedImportItem[], incoming: QueuedImportItem[], saved?: QueuedImportItem, complete = false,
+  current: QueuedImportItem[], incoming: QueuedImportItem[], saved?: QueuedImportItem, complete = false, siblings: QueuedImportItem[] = [],
 ) {
   const fresh = new Map(incoming.map((row) => [row.id, row]));
   const rows: QueuedImportItem[] = [];
@@ -36,8 +36,15 @@ function mergeLibraryRows(
       continue;
     }
     fresh.delete(previous.id);
-    const submitted = previous.id === saved?.id && previous.draft === saved.draft;
-    const draft = submitted ? undefined : previous.draft;
+    const submitted = previous.id === saved?.id ? saved : siblings.find(row => row.id === previous.id);
+    let draft = submitted && previous.draft === submitted.draft ? undefined : previous.draft;
+    // Shared fields are displayed on every chapter. Clear just the fields the server saved.
+    if (draft && saved?.series_id === next.series_id && (draft.series === next.series || draft.reading_direction === next.reading_direction)) {
+      const rest = {...draft};
+      if (rest.series === next.series) delete rest.series;
+      if (rest.reading_direction === next.reading_direction) delete rest.reading_direction;
+      draft = Object.keys(rest).length ? rest : undefined;
+    }
     const row = { ...next, ...draft, draft };
     if (previous.status === "converting" && previous.id !== saved?.id) row.status = "converting";
     if (!("output_path" in next) && previous.status === "converted" && previous.title === row.title) {
@@ -239,7 +246,8 @@ export function App() {
     setSavedItemId(null);
     setItems((prev) =>
       prev.map((it) => {
-        if (it.id !== selectedItem.id) return it;
+        const shared = patch.series !== undefined || patch.reading_direction !== undefined;
+        if (it.id !== selectedItem.id && !(shared && it.series_id === selectedItem.series_id)) return it;
         const draft = {...it.draft, ...patch, ...(patch.title !== undefined && {title_edited: true})};
         const output = it.status === "converted"
           ? {status: "imported" as const, pages_label: "—", output_path: null, output_summary: undefined}
@@ -307,24 +315,10 @@ export function App() {
   async function convertSelectedVolume(item: QueuedImportItem): Promise<boolean> {
     // Keep the settings selected when the batch began, including for a later queued volume.
     const settings = conversion;
-    try {
-      for (const member of items) {
-        if (member.id === item.id || member.series_id !== item.series_id ||
-            member.volume_key !== item.volume_key || !member.draft) continue;
-        const updated = await saveItemPreferences(member, settings);
-        if (updated && settings === activeSettings.current) {
-          ++reads.current;
-          setItems(current => mergeLibraryRows(current, updated, member));
-        }
-      }
-    } catch (error) {
-      setLibraryError(String(error));
-      return false;
-    }
-    return handleConvertItem(item, settings);
-  }
-
-  async function handleConvertItem(item: QueuedImportItem, settings = activeSettings.current): Promise<boolean> {
+    const chapters = items.filter(row => row.series_id === item.series_id && row.volume_key === item.volume_key);
+    if (chapters.some(row => row.status === "replaced")) return false;
+    const siblings = chapters.filter(row => row.id !== item.id && row.draft &&
+      Object.keys(row.draft).some(field => field !== "series" && field !== "reading_direction"));
     setOutputNotice("");
     setItems((prev) =>
       prev.map((it) =>
@@ -336,14 +330,9 @@ export function App() {
 
     try {
       const report = await convertQueuedItem({
-        item_id: item.id,
-        title: item.title_edited ? item.title : "",
-        authors: item.author_draft?.split("\n"),
-        series: item.series,
-        series_index: item.series_index,
+        ...chapterEdits(item),
+        other_edits: siblings.map(chapterEdits),
         ...settings,
-        reading_direction: item.reading_direction,
-        lock_assignment: item.user_locked,
       });
 
       if (activeSettings.current !== settings) {
@@ -355,7 +344,7 @@ export function App() {
       const mib = (report.output_bytes / (1024 * 1024)).toFixed(1);
       const members = new Set(report.member_ids ?? [item.id]);
       setItems((prev) =>
-        mergeLibraryRows(prev, report.library_items ?? [], item).map((it) =>
+        mergeLibraryRows(prev, report.library_items ?? [], item, false, siblings).map((it) =>
           members.has(it.id) && (!it.draft || it.draft === item.draft)
             ? {
                 ...it,
@@ -371,6 +360,14 @@ export function App() {
       );
       return true;
     } catch (err) {
+      if (err && typeof err === "object" && "replaced_source_id" in err && "message" in err) {
+        setItems(prev => prev.map(row => {
+          if (row.id === err.replaced_source_id) return {...row, status: "replaced", error_message: String(err.message), output_path: null};
+          return row.id === item.id ? {...row, status: "imported"} : row;
+        }));
+        setSelectedId(String(err.replaced_source_id));
+        return false;
+      }
       const message = err instanceof Error ? err.message : String(err);
       setItems((prev) =>
         prev.map((it) =>
@@ -430,7 +427,7 @@ export function App() {
             <p className="library-workflow-note">Convert a volume to create a reader-ready book. Send it from My Reader.</p>
 
             {libraryError && <p role="alert">{libraryError}</p>}
-            <LibraryBrowser items={items} edit={editBook} convert={convertSelectedVolume}>{(visible, selectVolume) =>
+            <LibraryBrowser items={items} edit={editBook} convert={convertSelectedVolume}>{(visible, selectVolume, blockedVolumes) =>
             <table className="queue-table">
               <thead>
                 <tr>
@@ -528,7 +525,7 @@ export function App() {
                           </> : <button
                             type="button"
                             className="button button--primary"
-                            disabled={item.status === "converting"}
+                            disabled={item.status === "converting" || blockedVolumes.has(volumeKey(item))}
                             onClick={(e) => {
                               e.stopPropagation();
                               void convertSelectedVolume(item);

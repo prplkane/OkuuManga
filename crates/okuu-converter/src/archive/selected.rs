@@ -123,19 +123,72 @@ fn zip_page(
         .map_err(|e| ConvertError::Archive(e.to_string()))?;
     read_page(reader, entry)
 }
-pub(super) fn ingest_directory(path: &Path) -> Result<Vec<RawSourcePage>, ConvertError> {
-    directory_entries(path)?
-        .into_iter()
-        .map(|e| read_page(File::open(&e.location)?, e))
-        .collect()
+/// Load one entry at a time in display order, even for a solid 7z archive.
+fn read_ordered<T>(
+    mut entries: Vec<Entry<T>>,
+    path: &Path,
+    mut read: impl FnMut(Entry<T>) -> Result<RawSourcePage, ConvertError>,
+    mut consume: impl FnMut(RawSourcePage) -> Result<(), ConvertError>,
+) -> Result<(), ConvertError> {
+    if entries.is_empty() {
+        return Err(ConvertError::EmptySource(path.display().to_string()));
+    }
+    entries.sort_by(|a, b| natural_path_cmp(&a.name, &b.name));
+    for entry in entries {
+        consume(read(entry)?)?;
+    }
+    Ok(())
 }
-pub(super) fn ingest_zip_archive(path: &Path) -> Result<Vec<RawSourcePage>, ConvertError> {
-    let mut zip = open_zip(path)?;
-    zip_entries(&mut zip)?
-        .into_iter()
-        .map(|e| zip_page(&mut zip, e))
-        .collect()
+
+pub(crate) fn visit_pages(
+    path: &Path,
+    consume: impl FnMut(RawSourcePage) -> Result<(), ConvertError>,
+) -> Result<(), ConvertError> {
+    if path.is_dir() {
+        return read_ordered(
+            directory_entries(path)?,
+            path,
+            |e| read_page(File::open(&e.location)?, e),
+            consume,
+        );
+    }
+    match archive_format(path)? {
+        ArchiveFormat::Zip => {
+            let mut zip = open_zip(path)?;
+            read_ordered(
+                zip_entries(&mut zip)?,
+                path,
+                |e| zip_page(&mut zip, e),
+                consume,
+            )
+        }
+        ArchiveFormat::SevenZip => {
+            // Decompress solid archives once in storage order. Seek in natural order.
+            use std::io::{Seek, SeekFrom, Write};
+            let mut spool = tempfile::tempfile()?;
+            let mut entries = Vec::new();
+            visit_7z_pages(path, |page| {
+                entries.push(Entry {
+                    name: page.entry_name,
+                    location: spool.stream_position()?,
+                    size: page.bytes.len() as u64,
+                });
+                spool.write_all(&page.bytes)?;
+                Ok(())
+            })?;
+            read_ordered(
+                entries,
+                path,
+                |e| {
+                    spool.seek(SeekFrom::Start(e.location))?;
+                    read_page((&mut spool).take(e.size), e)
+                },
+                consume,
+            )
+        }
+    }
 }
+
 fn select<T>(
     mut entries: Vec<Entry<T>>,
     index: usize,
@@ -228,12 +281,29 @@ pub fn source_page(path: &Path, index: usize) -> Result<(RawSourcePage, usize), 
     }
 }
 
+/// Validate an already-open ZIP, including downloads with temporary file names.
+pub fn validate_zip_pages(zip: &mut zip::ZipArchive<File>) -> Result<usize, ConvertError> {
+    let entries = zip_entries(zip)?;
+    if entries.is_empty() {
+        return Err(ConvertError::EmptySource("ZIP archive".into()));
+    }
+    let count = entries.len();
+    for entry in entries {
+        validate_page(&zip_page(zip, entry)?)?;
+    }
+    Ok(count)
+}
+
+fn validate_page(raw: &RawSourcePage) -> Result<(), ConvertError> {
+    crate::pipeline::decode_page(raw)?;
+    Ok(())
+}
+
 /// Decode each source image before a batch is approved. Only one page is held at a time.
 pub fn validate_source(path: &Path) -> Result<usize, ConvertError> {
     let mut count = 0;
     let mut validate = |raw: RawSourcePage| {
-        crate::pipeline::page_dimensions(&raw)?;
-        crate::pipeline::decode_page(&raw)?;
+        validate_page(&raw)?;
         count += 1;
         Ok(())
     };
@@ -243,12 +313,7 @@ pub fn validate_source(path: &Path) -> Result<usize, ConvertError> {
         }
     } else {
         match archive_format(path)? {
-            ArchiveFormat::Zip => {
-                let mut zip = open_zip(path)?;
-                for entry in zip_entries(&mut zip)? {
-                    validate(zip_page(&mut zip, entry)?)?;
-                }
-            }
+            ArchiveFormat::Zip => return validate_zip_pages(&mut open_zip(path)?),
             ArchiveFormat::SevenZip => visit_7z_pages(path, validate)?,
         }
     }

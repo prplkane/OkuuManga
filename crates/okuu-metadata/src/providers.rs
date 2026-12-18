@@ -9,8 +9,7 @@ use thiserror::Error;
 
 use crate::packer::VolumeBoundaryMap;
 
-pub const ONLINE_LOOKUP_NOTICE: &str =
-    "Looking up metadata online sends the cleaned candidate series title to AniList and MangaDex.";
+pub const ONLINE_LOOKUP_NOTICE: &str = "Looking up metadata online sends the cleaned candidate series title to AniList and MangaDex. Confirming a MangaDex match requests volume boundaries for that series ID and language.";
 
 #[derive(Debug, Error)]
 pub enum MetadataError {
@@ -45,7 +44,7 @@ pub struct MetadataCandidate {
 #[serde(tag = "kind", content = "data", rename_all = "snake_case")]
 pub enum MatchProposal {
     /// Unambiguous exact/near-exact manga match safe to pre-select.
-    HighConfidence(MetadataCandidate),
+    HighConfidence(Box<MetadataCandidate>),
     /// Weak, ambiguous, sequel or spin-off match. The UI asks the reader to confirm first.
     NeedsConfirmation(Vec<MetadataCandidate>),
     NoMatch,
@@ -201,7 +200,7 @@ pub fn evaluate_match_proposal(mut candidates: Vec<MetadataCandidate>) -> MatchP
 
     // Require both a title match of at least 0.90 and a 0.12 margin over any sequel or spin-off runner-up.
     if best.confidence_score >= 0.90 && (best.confidence_score - runner_up_score) >= 0.12 {
-        MatchProposal::HighConfidence(best.clone())
+        MatchProposal::HighConfidence(Box::new(best.clone()))
     } else {
         MatchProposal::NeedsConfirmation(candidates)
     }

@@ -149,5 +149,25 @@ pub struct ConversionReport {
     pub strips_sliced: usize,
     pub chapters_count: usize,
     pub output_bytes: u64,
+    /// Digest of the finished package. Older cache entries need rebuilding before transfer.
+    #[serde(default)]
+    pub output_sha256: String,
     pub elapsed_ms: u128,
+}
+
+impl ConversionReport {
+    pub fn verify_output(&self) -> std::io::Result<bool> {
+        if self.output_sha256.is_empty() {
+            return Ok(false);
+        }
+        let (digest, size) = Self::hash_output(std::path::Path::new(&self.output_path))?;
+        Ok(digest == self.output_sha256 && size == self.output_bytes)
+    }
+
+    pub fn hash_output(path: &std::path::Path) -> std::io::Result<(String, u64)> {
+        use sha2::{Digest, Sha256};
+        let mut hash = Sha256::new();
+        let size = std::io::copy(&mut std::fs::File::open(path)?, &mut hash)?;
+        Ok((format!("{:x}", hash.finalize()), size))
+    }
 }

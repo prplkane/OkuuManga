@@ -131,6 +131,87 @@ fn last_reader_inventory_requires_matching_device_bytes_and_survives_disconnect(
 }
 
 #[test]
+fn browsing_only_reports_verified_files_and_writes_always_recheck_bytes() {
+    let f = Fixture::new();
+    let id = f.volume("Lake", 1, false);
+    let m = f.manager();
+    let sent = send(&m, &id);
+    let path = f.mount.join(sent.path);
+    let time = std::time::SystemTime::now() - Duration::from_secs(60);
+    let set_time = |t| {
+        File::options()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap()
+    };
+    set_time(time);
+    let observed = || {
+        m.ledger
+            .query_row("SELECT count(*) FROM last_reader_outputs", [], |r| {
+                r.get::<_, usize>(0)
+            })
+            .unwrap()
+    };
+    let first = m.browse_status(false).unwrap();
+    assert_eq!(first.library[0].id, id);
+    assert_eq!(first.pending_verification, [id.as_str()]);
+    assert_eq!(first.books[0].state, "Checking file…");
+    assert_eq!(observed(), 0);
+    m.verify_status_book(&id).unwrap();
+    assert!(
+        m.browse_status(false)
+            .unwrap()
+            .pending_verification
+            .is_empty()
+    );
+    assert_eq!(observed(), 1);
+    drop(m);
+
+    let m = f.manager();
+    assert!(
+        m.browse_status(false)
+            .unwrap()
+            .pending_verification
+            .is_empty()
+    );
+    let mut changed = fs::read(&path).unwrap();
+    changed[0] ^= 1;
+    fs::write(&path, &changed).unwrap();
+    // Even preserving the file size and timestamp cannot authorize a replacement or cleanup.
+    set_time(time);
+    assert!(m.preview(&select(&id)).is_err());
+    assert_eq!(
+        m.status(false).unwrap().books[0].state,
+        "File changed outside OkuuManga"
+    );
+    f.imported(&m.by_id(&id).unwrap().path, 2, 100.);
+    let remove = Selection {
+        remove_finished: true,
+        ..Default::default()
+    };
+    assert!(m.preview(&remove).unwrap().removals.is_empty());
+    assert_eq!(fs::read(&path).unwrap(), changed);
+    set_time(time + Duration::from_secs(10));
+    assert_eq!(
+        m.browse_status(false).unwrap().pending_verification,
+        [id.as_str()]
+    );
+    let count: i64 = m
+        .ledger
+        .query_row("SELECT count(*) FROM last_reader_outputs", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(count, 0);
+    assert_eq!(
+        m.status(false).unwrap().books[0].state,
+        "File changed outside OkuuManga"
+    );
+    fs::remove_file(&path).unwrap();
+    assert_eq!(m.browse_status(false).unwrap().books[0].state, "Missing");
+}
+
+#[test]
 fn discovery_uses_physical_identity_and_rejects_mount_reuse() {
     let f = Fixture::new();
     let other = f.temp.path().join("other");

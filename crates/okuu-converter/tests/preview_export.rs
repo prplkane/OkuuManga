@@ -125,4 +125,72 @@ fn folder_and_solid_seven_zip_previews_follow_the_same_natural_order() {
         assert!(entry.entry_name.ends_with(name));
         assert_eq!(entry.bytes, directory.bytes);
     }
+    // A converter running in a one-worker pool must not wait for its own worker.
+    let pool = rayon::ThreadPoolBuilder::new()
+        .num_threads(1)
+        .build()
+        .unwrap();
+    let output = root.path().join("solid.epub");
+    let settings = ConversionOptions::default();
+    let report = pool
+        .install(|| {
+            convert_to_kepub(
+                &archive,
+                &output,
+                &BookMetadata::from_title("Solid"),
+                &settings,
+            )
+        })
+        .unwrap();
+    assert_eq!(report.source_pages, 2);
+    let mut zip = ZipArchive::new(File::open(output).unwrap()).unwrap();
+    for index in 0..2 {
+        let (raw, _) = source_page(&pages, index).unwrap();
+        let preview = render_page(raw, &settings).unwrap();
+        let mut bytes = Vec::new();
+        zip.by_name(&format!("OEBPS/images/page-{:04}.jpg", index + 1))
+            .unwrap()
+            .read_to_end(&mut bytes)
+            .unwrap();
+        assert_eq!(bytes, preview.outputs[0].bytes);
+    }
+}
+
+#[test]
+fn streaming_preserves_spine_markers_and_previous_export_on_a_late_failure() {
+    let temp = tempfile::tempdir().unwrap();
+    let input = temp.path().join("Series");
+    for folder in ["Chapter 2", "Chapter 10"] {
+        std::fs::create_dir_all(input.join(folder)).unwrap();
+    }
+    for i in 1..=4 {
+        let folder = if i <= 2 { "Chapter 2" } else { "Chapter 10" };
+        let width = if i == 2 { 180 } else { 60 };
+        RgbImage::from_pixel(width, 100, Rgb([i * 40; 3]))
+            .save(input.join(folder).join(format!("{i}.png")))
+            .unwrap();
+    }
+    let meta = BookMetadata::from_title("Series");
+    let out = temp.path().join("series.epub");
+    let opts = ConversionOptions::default();
+    let original = convert_to_kepub(&input, &out, &meta, &opts).unwrap();
+    let tiny = ConversionOptions {
+        memory_budget_bytes: 1,
+        ..opts
+    };
+    let streamed = convert_to_kepub(&input, &out, &meta, &tiny).unwrap();
+    assert_eq!(streamed.output_pages, 5);
+    assert_eq!(streamed.chapters_count, 2);
+    assert_eq!(streamed.output_sha256, original.output_sha256);
+    let mut book = ZipArchive::new(File::open(&out).unwrap()).unwrap();
+    let mut nav = String::new();
+    book.by_name("OEBPS/nav.xhtml")
+        .unwrap()
+        .read_to_string(&mut nav)
+        .unwrap();
+    assert!(nav.contains("page-0004.xhtml\">Chapter 10"));
+    drop(book);
+    std::fs::write(input.join("Chapter 10/4.png"), b"broken").unwrap();
+    assert!(convert_to_kepub(&input, &out, &meta, &tiny).is_err());
+    assert!(original.verify_output().unwrap());
 }

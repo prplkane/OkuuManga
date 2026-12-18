@@ -2,8 +2,9 @@ use std::path::{Path, PathBuf};
 
 use okuu_core::{ConversionReport, KoboModelProfile, LibraryDb, ReadingDirection};
 use okuu_metadata::library::{
-    ConfirmedMatch, ItemEdits, LibraryPlan, ReplacedArchiveChoice, confirm_match, register_source,
-    resolve_replaced_archive, save_edits,
+    ConfirmedMatch, ItemEdits, LibraryPlan, PackError, ReplacedArchiveChoice,
+    confirm_match_with_map, register_source, resolve_replaced_archive, save_edits,
+    save_volume_edits,
 };
 use okuu_metadata::{
     MatchProposal, ONLINE_LOOKUP_NOTICE, OnlineMetadataClient, evaluate_match_proposal,
@@ -115,6 +116,8 @@ fn queue_rows(
 pub struct ConvertItemRequest {
     #[serde(flatten)]
     edits: ItemEdits,
+    #[serde(default)]
+    other_edits: Vec<ItemEdits>,
     #[serde(flatten)]
     settings: RenderSettings,
 }
@@ -125,6 +128,16 @@ struct ConvertedVolume {
     report: ConversionReport,
     member_ids: Vec<String>,
     library_items: Vec<QueuedImportItem>,
+}
+
+#[derive(Serialize)]
+#[serde(untagged)]
+enum ConversionResult {
+    Converted(Box<ConvertedVolume>),
+    Replaced {
+        replaced_source_id: String,
+        message: String,
+    },
 }
 
 mod downloads;
@@ -250,9 +263,28 @@ async fn confirm_series_match(
     candidate: ConfirmedMatch,
     settings: Option<RenderSettings>,
 ) -> Result<Vec<QueuedImportItem>, String> {
+    let path = database_path(&app).map_err(|e| e.to_string())?;
     with_library(app, move |db| {
-        let plan =
-            confirm_match(db, &item_id, &series_id, &candidate).map_err(|e| e.to_string())?;
+        let source = db.get_source_item(&item_id).map_err(|e| e.to_string())?;
+        let map = if candidate.provider == "mangadex" {
+            let id = uuid::Uuid::parse_str(&candidate.external_id)
+                .map_err(|_| "Invalid MangaDex series ID.")?;
+            OnlineMetadataClient::for_library(&path)
+                .and_then(|client| {
+                    client.fetch_mangadex_volume_map(&id.to_string(), &source.language)
+                })
+                .ok()
+        } else {
+            None
+        };
+        let plan = confirm_match_with_map(
+            db,
+            &item_id,
+            &series_id,
+            &candidate,
+            map.as_ref().map(|m| (source.language.as_str(), m)),
+        )
+        .map_err(|e| e.to_string())?;
         queue_rows(db, &plan, &settings.unwrap_or_default())
     })
     .await
@@ -262,14 +294,15 @@ async fn confirm_series_match(
 async fn convert_registered_item(
     app: tauri::AppHandle,
     request: ConvertItemRequest,
-) -> Result<ConvertedVolume, String> {
+) -> Result<ConversionResult, String> {
     let cache = app
         .path()
         .app_cache_dir()
         .map_err(|e| e.to_string())?
         .join("converted");
     with_library(app, move |db| {
-        let sid = save_edits(db, &request.edits).map_err(|e| e.to_string())?;
+        let sid = save_volume_edits(db, &request.edits, &request.other_edits)
+            .map_err(|e| e.to_string())?;
         let (plan, volumes) = LibraryPlan::reconciled(db, &sid).map_err(|e| e.to_string())?;
         let target = plan
             .volume_for_source(&request.edits.item_id)
@@ -279,14 +312,23 @@ async fn convert_registered_item(
             .find(|v| v.volume_key == target.volume_key)
             .ok_or("The volume is no longer in the library.")?;
         let options = request.settings.options(plan.series.reading_direction);
-        let (report, _) = plan
-            .pack(db, volume, &cache, &options)
-            .map_err(|e| e.to_string())?;
-        Ok(ConvertedVolume {
+        let (report, _) = match plan.pack(db, volume, &cache, &options) {
+            Ok(packed) => packed,
+            Err(PackError::Library(
+                ref e @ okuu_core::LibraryError::ReplacedArchive { ref source_id, .. },
+            )) => {
+                return Ok(ConversionResult::Replaced {
+                    replaced_source_id: source_id.clone(),
+                    message: e.to_string(),
+                });
+            }
+            Err(e) => return Err(e.to_string()),
+        };
+        Ok(ConversionResult::Converted(Box::new(ConvertedVolume {
             report,
             member_ids: target.chapters.iter().map(|c| c.id.clone()).collect(),
             library_items: queue_rows(db, &plan, &request.settings)?,
-        })
+        })))
     })
     .await
 }
@@ -346,6 +388,7 @@ pub fn run() {
             readers::reader_apply,
             readers::reader_copy_file,
             kobo::kobo_status,
+            kobo::kobo_verify_book,
             kobo::kobo_preview,
             kobo::kobo_apply,
             kobo::kobo_repair,

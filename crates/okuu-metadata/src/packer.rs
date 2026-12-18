@@ -71,6 +71,15 @@ pub fn plan_series_volumes(
     boundary_map: Option<&VolumeBoundaryMap>,
     items: &[PackingItem],
 ) -> Vec<PlannedVolume> {
+    plan_with_maps(series_title, batch_size, items, |_| boundary_map)
+}
+
+pub(crate) fn plan_with_maps<'a>(
+    series_title: &str,
+    batch_size: u32,
+    items: &[PackingItem],
+    lookup: impl Fn(&str) -> Option<&'a VolumeBoundaryMap>,
+) -> Vec<PlannedVolume> {
     let effective_batch = batch_size.max(1);
 
     // Detect duplicate chapter numbers across different scanlation groups or editions.
@@ -84,6 +93,7 @@ pub fn plan_series_volumes(
     let mut buckets: BTreeMap<(u8, u32, String), Vec<PlannedChapterItem>> = BTreeMap::new();
 
     for (idx, it) in items.iter().enumerate() {
+        let boundary_map = lookup(&it.language);
         let fallback_order = it
             .sort_order
             .or(it.detected_chapter)

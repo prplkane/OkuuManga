@@ -21,7 +21,6 @@ pub struct PagePreview {
 
 /// Covers and exceptionally large originals share one bounded display-size encoder.
 pub fn thumbnail(raw: &RawSourcePage, max_side: u32) -> Result<Thumbnail, ConvertError> {
-    pipeline::page_dimensions(raw)?;
     let image = pipeline::decode_page(raw)?;
     let small = if image.width() > max_side || image.height() > max_side {
         image.thumbnail(max_side, max_side)

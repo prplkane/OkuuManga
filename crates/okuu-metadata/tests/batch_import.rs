@@ -120,3 +120,83 @@ fn review_and_retry_one_changed_or_damaged_source_without_replacing_good_outputs
     assert_eq!(again.output_path, book.output_path);
     assert_eq!(again.output_pages, 1);
 }
+
+#[test]
+fn reconnect_preserves_the_missing_book_and_rechecks_its_hash() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path();
+    let db_path = root.join("library.sqlite");
+    let db = LibraryDb::open(&db_path).unwrap();
+    let path = root.join("Ch 1.cbz");
+    archive(&path, 40, false);
+    let old = register_source(&db, &path).unwrap();
+    db.set_source_authors(&old, &["Reviewed".into()]).unwrap();
+    db.lock_source_item_assignment(&old.id, "vol:7", 1.0)
+        .unwrap();
+    let moved = root.join("Elsewhere.cbz");
+    fs::rename(path, &moved).unwrap();
+    let row = review_sources(&db, std::slice::from_ref(&moved)).remove(0);
+    assert_eq!(row.status, ImportStatus::Reconnect);
+    let approved = [ApprovedSource {
+        path: moved.clone(),
+        fingerprint: row.fingerprint.unwrap(),
+    }];
+    let bytes = fs::read(&moved).unwrap();
+    archive(&moved, 170, false);
+    assert!(import_reviewed(&db, &approved)[0].error.is_some());
+    fs::write(&moved, bytes).unwrap();
+    assert_eq!(
+        import_reviewed(&db, &approved)[0].item_id.as_ref(),
+        Some(&old.id)
+    );
+    drop(db);
+    let db = LibraryDb::open(&db_path).unwrap();
+    let (plan, volumes) = LibraryPlan::reconciled(&db, &old.series_id).unwrap();
+    assert_eq!(plan.sources.len(), 1);
+    assert_eq!(plan.sources[&old.id].authors(&plan.series), ["Reviewed"]);
+    assert_eq!(volumes[0].volume_key, "vol:7");
+    plan.pack(&db, &volumes[0], &root.join("cache"), &Default::default())
+        .unwrap();
+}
+
+#[test]
+fn folder_with_loose_cover_and_nested_chapters_imports_every_page() {
+    let temp = tempfile::tempdir().unwrap();
+    let folder = temp.path().join("Book");
+    fs::create_dir_all(folder.join("Chapter 1")).unwrap();
+    for (path, tone) in [
+        ("00-cover.png", 50),
+        ("Chapter 1/2.png", 110),
+        ("Chapter 1/10.png", 160),
+    ] {
+        RgbImage::from_pixel(48, 72, Rgb([tone; 3]))
+            .save(folder.join(path))
+            .unwrap();
+    }
+    let db = LibraryDb::open_in_memory().unwrap();
+    let paths = scan_folder(&folder).unwrap();
+    assert_eq!(paths, std::slice::from_ref(&folder));
+    assert_eq!(review_sources(&db, &paths)[0].pages, Some(3));
+    let src = register_source(&db, &folder).unwrap();
+    let (plan, v) = LibraryPlan::reconciled(&db, &src.series_id).unwrap();
+    let (report, _) = plan
+        .pack(&db, &v[0], &temp.path().join("cache"), &Default::default())
+        .unwrap();
+    assert_eq!(report.output_pages, 3);
+    let mut zip = zip::ZipArchive::new(File::open(report.output_path).unwrap()).unwrap();
+    let tones: Vec<_> = (1..=3)
+        .map(|i| {
+            use std::io::Read;
+            let mut bytes = vec![];
+            zip.by_name(&format!("OEBPS/images/page-{i:04}.jpg"))
+                .unwrap()
+                .read_to_end(&mut bytes)
+                .unwrap();
+            image::load_from_memory(&bytes)
+                .unwrap()
+                .to_luma8()
+                .get_pixel(536, 724)[0]
+        })
+        .collect();
+    assert!(tones.windows(2).all(|v| v[0] < v[1]));
+}
